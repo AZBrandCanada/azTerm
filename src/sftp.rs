@@ -116,6 +116,11 @@ fn next_transfer_id() -> usize {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
+fn next_remote_tmp_id() -> usize {
+    static NEXT: AtomicUsize = AtomicUsize::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 fn edit_watchers() -> &'static Mutex<HashMap<PathBuf, Arc<AtomicBool>>> {
     static WATCHERS: OnceLock<Mutex<HashMap<PathBuf, Arc<AtomicBool>>>> = OnceLock::new();
     WATCHERS.get_or_init(|| Mutex::new(HashMap::new()))
@@ -253,7 +258,11 @@ pub fn wrap_read_with_remote_sudo(file_path: &str, password: &str) -> String {
 
 pub fn wrap_write_with_remote_sudo(dest_dir: &str, dest_file: &str, password: &str) -> String {
     let safe_pw = password.replace('\\', "\\\\").replace('\'', "'\\''");
-    let tmp_path = format!("/tmp/azterm-tmp-{}", std::process::id());
+    let tmp_path = format!(
+        "/tmp/azterm-tmp-{}-{}",
+        std::process::id(),
+        next_remote_tmp_id()
+    );
     format!(
         r#"cat > '{}' && printf '%s
 ' '{}' | sudo -S -p '' sh -c 'mkdir -p "$1" && chmod 644 "$3" && mv -f "$3" "$2"' -- '{}' '{}' '{}'"#,
@@ -272,7 +281,11 @@ pub fn wrap_tar_create_with_remote_sudo(parent_dir: &str, folder_name: &str, pas
 
 pub fn wrap_tar_extract_with_remote_sudo(dest_dir: &str, password: &str) -> String {
     let safe_pw = password.replace('\\', "\\\\").replace('\'', "'\\''");
-    let tmp_path = format!("/tmp/azterm-tar-{}", std::process::id());
+    let tmp_path = format!(
+        "/tmp/azterm-tar-{}-{}",
+        std::process::id(),
+        next_remote_tmp_id()
+    );
     format!(
         r#"cat > '{}' && printf '%s
 ' '{}' | sudo -S -p '' sh -c 'mkdir -p "$1" && tar -xzf "$2" -C "$1" && rm -f "$2"' -- '{}' '{}'"#,
@@ -404,25 +417,54 @@ fn find_editor_binary() -> Option<String> {
     }
     None
 }
+struct EditorProcess {
+    child: Option<std::process::Child>,
+    used_wait: bool,
+}
 
-fn launch_editor_with(path: &Path) -> Result<(), String> {
+fn launch_editor_with(path: &Path) -> Result<EditorProcess, String> {
     let editor = find_editor_binary().ok_or_else(|| {
         "No editor found. Set $EDITOR or install VS Code / nano / vim.".to_string()
     })?;
 
-    let mut parts = editor.split_whitespace();
-    let bin = parts.next().unwrap_or(&editor);
+    let parts: Vec<&str> = editor.split_whitespace().collect();
+    let bin = parts.first().copied().unwrap_or(editor.as_str());
+    let bin_name = Path::new(bin)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(bin);
+    let is_vscode = matches!(bin_name, "code" | "codium" | "code-insiders");
+    let has_wait_flag = parts.iter().any(|a| *a == "--wait" || *a == "-w");
+
     let mut cmd = Command::new(bin);
-    for a in parts {
+    for &a in parts.iter().skip(1) {
         cmd.arg(a);
     }
+    let used_wait = if is_vscode && !has_wait_flag {
+        cmd.arg("--wait");
+        true
+    } else {
+        is_vscode && has_wait_flag
+    };
     cmd.arg(path);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    cmd.spawn()
+    let child = cmd
+        .spawn()
         .map_err(|e| format!("Failed to launch {}: {}", editor, e))?;
-    Ok(())
+    Ok(EditorProcess {
+        child: Some(child),
+        used_wait,
+    })
+}
+
+fn stop_edit_watcher(local_path: &Path) {
+    if let Ok(mut map) = edit_watchers().lock() {
+        if let Some(old_stop) = map.remove(local_path) {
+            old_stop.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 fn fetch_remote_perms(profile: &SshProfile, remote_path: &str) -> Option<String> {
@@ -444,8 +486,25 @@ fn fetch_remote_perms(profile: &SshProfile, remote_path: &str) -> Option<String>
     Some(s)
 }
 
-fn upload_edited_file(
+fn read_stable_local_bytes(
     local_path: &Path,
+    expected_mtime: SystemTime,
+    expected_size: u64,
+) -> Option<Vec<u8>> {
+    let data = fs::read(local_path).ok()?;
+    let post_meta = fs::metadata(local_path).ok()?;
+    let post_mtime = post_meta.modified().ok()?;
+    if post_mtime != expected_mtime
+        || post_meta.len() != expected_size
+        || data.len() as u64 != expected_size
+    {
+        return None;
+    }
+    Some(data)
+}
+
+fn upload_edited_bytes(
+    data: &[u8],
     profile: &SshProfile,
     remote_path: &str,
     perms: &str,
@@ -453,10 +512,13 @@ fn upload_edited_file(
     sudo_passwords_clone: Arc<Mutex<HashMap<String, String>>>,
     ctx: &egui::Context,
 ) -> Result<u64, String> {
-    let size = fs::metadata(local_path).map(|m| m.len()).unwrap_or(0);
+    let size = data.len() as u64;
 
-    // Write to /tmp first (no sudo needed), then sudo move it to the destination
-    let tmp_remote = format!("/tmp/azterm-tmp-{}", std::process::id());
+    let tmp_remote = format!(
+        "/tmp/azterm-tmp-{}-{}",
+        std::process::id(),
+        next_remote_tmp_id()
+    );
     let escaped_tmp = tmp_remote.replace('\'', "'\\''");
     let escaped_dest = remote_path.replace('\'', "'\\''");
     let escaped_perms = perms.replace('\'', "'\\''");
@@ -464,22 +526,20 @@ fn upload_edited_file(
     let mut sudo_pw = sudo_passwords_clone.lock().unwrap().get(&profile.id).cloned();
 
     loop {
-        let mut file = fs::File::open(local_path).map_err(|e| format!("Cannot open local file: {}", e))?;
         let mut cmd = build_ssh_base_command(profile);
 
         if let Some(ref pw) = sudo_pw {
             let safe_pw = pw.replace('\\', "\\\\").replace('\'', "'\\''");
             let shell_cmd = format!(
-                r#"cat > '{}' && printf '%s
+                r#"cat > '{}' && [ "$(wc -c < '{}' | tr -d '[:space:]')" -eq {} ] && printf '%s
 ' '{}' | sudo -S -p '' sh -c 'chmod "$1" "$2" && mv -f "$2" "$3"' -- '{}' '{}' '{}'"#,
-                escaped_tmp, safe_pw, escaped_perms, escaped_tmp, escaped_dest
+                escaped_tmp, escaped_tmp, size, safe_pw, escaped_perms, escaped_tmp, escaped_dest
             );
             cmd.arg(shell_cmd);
         } else {
-            // No password yet: try normal upload
             let shell_cmd = format!(
-                "cat > '{}' && chmod '{}' '{}' && mv -f '{}' '{}'",
-                escaped_tmp, escaped_perms, escaped_tmp, escaped_tmp, escaped_dest
+                "cat > '{}' && [ \"$(wc -c < '{}' | tr -d '[:space:]')\" -eq {} ] && chmod '{}' '{}' && mv -f '{}' '{}'",
+                escaped_tmp, escaped_tmp, size, escaped_perms, escaped_tmp, escaped_tmp, escaped_dest
             );
             cmd.arg(shell_cmd);
         }
@@ -491,7 +551,7 @@ fn upload_edited_file(
         let mut child = cmd.spawn().map_err(|e| format!("SSH spawn failed: {}", e))?;
 
         if let Some(mut stdin) = child.stdin.take() {
-            if let Err(e) = std::io::copy(&mut file, &mut stdin) {
+            if let Err(e) = stdin.write_all(data).and_then(|_| stdin.flush()) {
                 drop(stdin);
                 let _ = child.wait();
                 let _ = run_remote_ssh_cmd(profile, &format!("rm -f '{}'", escaped_tmp));
@@ -509,7 +569,11 @@ fn upload_edited_file(
         let mut need_prompt = false;
         if sudo_pw.is_none() && err.contains("Permission denied") {
             need_prompt = true;
-        } else if sudo_pw.is_some() && (err.contains("a password is required") || err.contains("Sorry, try again") || err.contains("incorrect password")) {
+        } else if sudo_pw.is_some()
+            && (err.contains("a password is required")
+                || err.contains("Sorry, try again")
+                || err.contains("incorrect password"))
+        {
             sudo_pw = None;
             sudo_passwords_clone.lock().unwrap().remove(&profile.id);
             need_prompt = true;
@@ -536,7 +600,10 @@ fn upload_edited_file(
             ctx.request_repaint();
 
             if let Ok(Some(pw)) = rx_r.recv() {
-                sudo_passwords_clone.lock().unwrap().insert(profile.id.clone(), pw.clone());
+                sudo_passwords_clone
+                    .lock()
+                    .unwrap()
+                    .insert(profile.id.clone(), pw.clone());
                 sudo_pw = Some(pw);
                 continue;
             } else {
@@ -557,6 +624,7 @@ fn spawn_edit_watcher(
     remote_perms: String,
     initial_mtime: SystemTime,
     initial_size: u64,
+    mut editor: EditorProcess,
     ctx: egui::Context,
     sudo_prompt_clone: Arc<Mutex<Option<SftpSudoPrompt>>>,
     sudo_passwords_clone: Arc<Mutex<HashMap<String, String>>>,
@@ -580,6 +648,9 @@ fn spawn_edit_watcher(
     thread::spawn(move || {
         let mut last_mtime = initial_mtime;
         let mut last_size = initial_size;
+        let mut pending: Option<(SystemTime, u64, Instant)> = None;
+        let mut missing_ticks: usize = 0;
+        let mut editor_exited = false;
         let started = Instant::now();
         let max_duration = Duration::from_secs(24 * 60 * 60);
 
@@ -591,27 +662,106 @@ fn spawn_edit_watcher(
                 break;
             }
 
-            thread::sleep(Duration::from_millis(500));
+            let poll_sleep = if pending.is_some() {
+                Duration::from_millis(150)
+            } else {
+                Duration::from_millis(500)
+            };
+            thread::sleep(poll_sleep);
 
             if stop.load(Ordering::Relaxed) {
                 break;
             }
 
+            if editor.used_wait {
+                if let Some(ref mut ch) = editor.child {
+                    if let Ok(Some(_)) = ch.try_wait() {
+                        editor.child = None;
+                        if started.elapsed() >= Duration::from_millis(500) {
+                            editor_exited = true;
+                            thread::sleep(Duration::from_millis(400));
+                        }
+                    }
+                }
+            }
+
             let meta = match fs::metadata(&local_path) {
-                Ok(m) => m,
-                // File temporarily missing during VS Code atomic save
-                Err(_) => continue,
+                Ok(m) => {
+                    missing_ticks = 0;
+                    m
+                }
+                Err(_) => {
+                    pending = None;
+                    missing_ticks += 1;
+                    if editor_exited || missing_ticks >= 20 {
+                        break;
+                    }
+                    continue;
+                }
             };
+
             let mtime = match meta.modified() {
                 Ok(t) => t,
-                Err(_) => continue,
+                Err(_) => {
+                    if editor_exited {
+                        break;
+                    }
+                    continue;
+                }
             };
             let size = meta.len();
 
             if mtime == last_mtime && size == last_size {
+                pending = None;
+                if editor_exited {
+                    break;
+                }
                 continue;
             }
 
+            let settle_required = if size == 0 && last_size > 0 {
+                Duration::from_millis(1200)
+            } else {
+                Duration::from_millis(250)
+            };
+
+            match pending {
+                Some((p_mtime, p_size, since)) if p_mtime == mtime && p_size == size => {
+                    if !editor_exited && since.elapsed() < settle_required {
+                        continue;
+                    }
+                    if editor_exited
+                        && size == 0
+                        && last_size > 0
+                        && since.elapsed() < settle_required
+                    {
+                        thread::sleep(settle_required.saturating_sub(since.elapsed()));
+                        let still_empty = fs::metadata(&local_path)
+                            .map(|m| m.len() == 0 && m.modified().ok() == Some(mtime))
+                            .unwrap_or(false);
+                        if !still_empty {
+                            continue;
+                        }
+                    }
+                }
+                _ => {
+                    pending = Some((mtime, size, Instant::now()));
+                    if editor_exited {
+                        thread::sleep(settle_required);
+                    }
+                    continue;
+                }
+            }
+
+            let data = match read_stable_local_bytes(&local_path, mtime, size) {
+                Some(bytes) => bytes,
+                None => {
+                    pending = None;
+                    continue;
+                }
+            };
+
+            pending = None;
             last_mtime = mtime;
             last_size = size;
 
@@ -641,8 +791,8 @@ fn spawn_edit_watcher(
             ctx.request_repaint();
 
             let upload_start = Instant::now();
-            let result = upload_edited_file(
-                &local_path,
+            let result = upload_edited_bytes(
+                &data,
                 &profile,
                 &remote_path,
                 &remote_perms,
@@ -669,6 +819,22 @@ fn spawn_edit_watcher(
                 }
             }
             ctx.request_repaint();
+
+            if editor_exited {
+                break;
+            }
+        }
+
+        if editor_exited && !stop.load(Ordering::Relaxed) {
+            let _ = fs::remove_file(&local_path);
+        }
+
+        if let Ok(mut map) = edit_watchers().lock() {
+            if let Some(current) = map.get(&local_path) {
+                if Arc::ptr_eq(current, &stop) {
+                    map.remove(&local_path);
+                }
+            }
         }
     });
 }
@@ -687,7 +853,8 @@ pub fn open_in_editor_at(
             if !path.exists() {
                 return Err(format!("File not found: {}", path.display()));
             }
-            launch_editor_with(&path)
+            let _ = launch_editor_with(&path)?;
+            Ok(())
         }
         SftpTarget::RemoteSsh(profile) => {
             let remote_path = if dir.ends_with('/') {
@@ -696,15 +863,24 @@ pub fn open_in_editor_at(
                 format!("{}/{}", dir, name)
             };
 
-            let perms =
-                fetch_remote_perms(profile, &remote_path).unwrap_or_else(|| "644".to_string());
-
             let temp_root = std::env::temp_dir().join("azterm_editor");
             let profile_temp = temp_root.join(&profile.id);
             let _ = fs::create_dir_all(&profile_temp);
 
             let sanitized = remote_path.replace('/', "_").trim_start_matches('_').to_string();
-            let local_path = profile_temp.join(sanitized);
+            let local_path = profile_temp.join(&sanitized);
+
+            stop_edit_watcher(&local_path);
+
+            let perms =
+                fetch_remote_perms(profile, &remote_path).unwrap_or_else(|| "644".to_string());
+
+            let staging_path = profile_temp.join(format!(
+                ".{}.downloading.{}.{}",
+                sanitized,
+                std::process::id(),
+                next_remote_tmp_id()
+            ));
 
             let escaped = remote_path.replace('\'', "'\\''");
             let mut cmd = build_ssh_base_command(profile);
@@ -713,19 +889,34 @@ pub fn open_in_editor_at(
             cmd.stderr(Stdio::piped());
 
             let mut child = cmd.spawn().map_err(|e| format!("SSH spawn failed: {}", e))?;
-            {
+            let copy_res = {
                 let stdout = child.stdout.as_mut().ok_or("No stdout from SSH")?;
-                let mut file = fs::File::create(&local_path)
+                let mut file = fs::File::create(&staging_path)
                     .map_err(|e| format!("Cannot create temp file: {}", e))?;
                 std::io::copy(stdout, &mut file)
-                    .map_err(|e| format!("Failed to write temp file: {}", e))?;
+                    .and_then(|_| file.flush())
+                    .map_err(|e| format!("Failed to write temp file: {}", e))
+            };
+            let status = child.wait().map_err(|e| e.to_string());
+
+            if let Err(e) = copy_res {
+                let _ = fs::remove_file(&staging_path);
+                return Err(e);
             }
-            let status = child.wait().map_err(|e| e.to_string())?;
-            if !status.success() {
-                return Err(format!("Failed to fetch remote file: {}", remote_path));
+            match status {
+                Ok(st) if st.success() => {}
+                _ => {
+                    let _ = fs::remove_file(&staging_path);
+                    return Err(format!("Failed to fetch remote file: {}", remote_path));
+                }
             }
 
-            launch_editor_with(&local_path)?;
+            if let Err(e) = fs::rename(&staging_path, &local_path) {
+                let _ = fs::remove_file(&staging_path);
+                return Err(format!("Failed to stage temp file: {}", e));
+            }
+
+            let editor = launch_editor_with(&local_path)?;
 
             let initial_meta = fs::metadata(&local_path)
                 .map_err(|e| format!("Cannot stat temp file: {}", e))?;
@@ -741,6 +932,7 @@ pub fn open_in_editor_at(
                 perms,
                 initial_mtime,
                 initial_size,
+                editor,
                 ctx,
                 sudo_prompt_clone,
                 sudo_passwords_clone,
@@ -750,7 +942,6 @@ pub fn open_in_editor_at(
         }
     }
 }
-
 
 fn run_remote_cmd_with_sudo(
     profile: &SshProfile,
