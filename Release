@@ -1,0 +1,23 @@
+Architectures: amd64
+Components: main
+Description: Official AZTerm Debian/Ubuntu Repository
+Label: AZTerm
+Origin: AZBrandCanada
+Suite: stable
+Date: Fri, 25 Dec 2026 01:20:11 +0000
+MD5Sum:
+ 6492b13d4b83fe250981a6703aa223ac              639 Packages
+ cea1d77b4bfc8cc5b1ee3275af88d90c              471 Packages.gz
+ 1ab91d6ab07a74dc6308010477b722f2              180 Release
+SHA1:
+ a8ff8398453e0378ba53d989432de7f3a91d623f              639 Packages
+ 5f1173ab8e12ba3a735fa24f25689ae3f8030a33              471 Packages.gz
+ b24fea3fa3c6ddb0f13b6b8d79e61b21c9ab4b44              180 Release
+SHA256:
+ 652ebea3111a627f2d2ff9d1f810dc7acb05c238f62aaff2f33688ba5d04b7f9              639 Packages
+ 5dc9c2dd0ca8f6880aee59c12f7ad5bf90c340bb57d55f4ebb600a258913d9b0              471 Packages.gz
+ 0012131245f1568a81dfd828ed4cc9d37f153a9fecb320efdfc008eab2590946              180 Release
+SHA512:
+ 97b87545d4358e29232a2a72382f9340dae1dbb0a34eb51c7ab082c3b69be329d0986adebef6776fe5c8a62c7aca21c2845df9423cadc0ab7f343c08f1b7fab5              639 Packages
+ ecdc2190dd4abe787f0df74844de2a786023e429e581fb2f4d60a6d3743e973851ca92d97521dade5c128578b556dc66f3029ed5ad37401a8786e72b32378803              471 Packages.gz
+ c46c69dae757d9723338671ad952e3c89a4971cf352e6f6ca56c1bd706bafd6677bda2db1c8b7847978d76d46182eba45321beb15d89f4076f0432603159c9dd              180 Release
