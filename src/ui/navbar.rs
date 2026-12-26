@@ -1,39 +1,54 @@
 // src/ui/navbar.rs
+use crate::modern::{paint_icon, with_alpha, Button3D, ModernIcon};
 use crate::ssh::SshProfile;
 use crate::terminal::SessionType;
-use crate::theme::{nav_action_button, nav_tab_button, session_tab_chip};
+use crate::theme::{nav_tab_button, session_tab_chip};
 use crate::tiling::SplitDirection;
 use crate::{ActiveView, AppState};
 use eframe::egui;
 
 pub fn render_top_nav(app: &mut AppState, ctx: &egui::Context) {
+    let border_col = with_alpha(app.theme.border_color(), 160);
     egui::TopBottomPanel::top("top_nav")
-        .frame(egui::Frame::none().inner_margin(egui::Margin::symmetric(14.0, 7.0)))
+        .frame(
+            egui::Frame::none()
+                .fill(app.theme.bg_panel_color())
+                .inner_margin(egui::Margin::symmetric(12.0, 7.0)),
+        )
         .show(ctx, |ui| {
-            // Vertical gradient behind the nav content, from a lighter
-            // shade at the top to a darker shade at the bottom. This is
-            // what gives the bar physical "chrome" depth instead of
-            // looking like a flat filled rectangle.
-            let bar_rect = ui.painter().clip_rect();
-            let base = app.theme.bg_panel_color();
-            crate::modern::gradient_rect(
-                ui.painter(),
-                bar_rect,
-                crate::modern::lighten(base, 14),
-                crate::modern::darken(base, 10),
+            let panel_rect = ui.max_rect().expand2(egui::vec2(12.0, 7.0));
+            ui.painter().line_segment(
+                [
+                    egui::pos2(panel_rect.left(), panel_rect.bottom()),
+                    egui::pos2(panel_rect.right(), panel_rect.bottom()),
+                ],
+                egui::Stroke::new(1.0_f32, border_col),
             );
+
             ui.horizontal(|ui| {
+                // Brand badge + drag region
+                let (brand_icon_rect, _) =
+                    ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+                paint_icon(
+                    ui.painter(),
+                    brand_icon_rect,
+                    ModernIcon::Terminal,
+                    app.theme.accent_color(),
+                );
+
                 let brand_resp = ui.add(
                     egui::Label::new(
                         egui::RichText::new("AZTerm")
-                            .color(app.theme.accent_color())
+                            .color(app.theme.text_primary_color())
                             .strong()
-                            .size(16.0),
-                    ).sense(egui::Sense::click_and_drag())
+                            .size(15.0),
+                    )
+                    .sense(egui::Sense::click_and_drag()),
                 );
                 if !app.settings.use_system_titlebar {
                     if brand_resp.drag_started_by(egui::PointerButton::Primary)
-                        || (brand_resp.hovered() && ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary)))
+                        || (brand_resp.hovered()
+                            && ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary)))
                     {
                         ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                     }
@@ -43,56 +58,95 @@ pub fn render_top_nav(app: &mut AppState, ctx: &egui::Context) {
                     }
                 }
 
-                ui.add_space(8.0);
+                ui.add_space(10.0);
 
-                if nav_tab_button(ui, "Terminal", app.active_view == ActiveView::Terminal, &app.theme) {
-                    if app.active_view != ActiveView::Terminal {
-                        app.active_view = ActiveView::Terminal;
-                        app.trigger_transition();
-                    }
-                }
-                if nav_tab_button(ui, "SSH Profiles", app.active_view == ActiveView::SshBookmarks, &app.theme) {
-                    if app.active_view != ActiveView::SshBookmarks {
-                        app.active_view = ActiveView::SshBookmarks;
-                        app.trigger_transition();
-                    }
-                }
-                if nav_tab_button(ui, "SFTP Explorer", app.active_view == ActiveView::SftpBrowser, &app.theme) {
-                    if app.active_view != ActiveView::SftpBrowser {
-                        app.active_view = ActiveView::SftpBrowser;
-                        app.trigger_transition();
-                    }
-                }
-                if nav_tab_button(ui, "Settings", app.active_view == ActiveView::Settings, &app.theme) {
-                    if app.active_view != ActiveView::Settings {
-                        app.active_view = ActiveView::Settings;
-                        app.trigger_transition();
-                    }
-                }
+                // Segmented pill switcher
+                egui::Frame::none()
+                    .fill(with_alpha(app.theme.bg_main_color(), 200))
+                    .stroke(egui::Stroke::new(
+                        1.0_f32,
+                        with_alpha(app.theme.border_color(), 140),
+                    ))
+                    .rounding(8.0)
+                    .inner_margin(egui::Margin::same(3.0))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 3.0;
+                            if nav_tab_button(
+                                ui,
+                                "Terminal",
+                                app.active_view == ActiveView::Terminal,
+                                &app.theme,
+                            ) && app.active_view != ActiveView::Terminal
+                            {
+                                app.active_view = ActiveView::Terminal;
+                                app.trigger_transition();
+                            }
+                            if nav_tab_button(
+                                ui,
+                                "SSH Profiles",
+                                app.active_view == ActiveView::SshBookmarks,
+                                &app.theme,
+                            ) && app.active_view != ActiveView::SshBookmarks
+                            {
+                                app.active_view = ActiveView::SshBookmarks;
+                                app.trigger_transition();
+                            }
+                            if nav_tab_button(
+                                ui,
+                                "SFTP",
+                                app.active_view == ActiveView::SftpBrowser,
+                                &app.theme,
+                            ) && app.active_view != ActiveView::SftpBrowser
+                            {
+                                app.active_view = ActiveView::SftpBrowser;
+                                app.trigger_transition();
+                            }
+                            if nav_tab_button(
+                                ui,
+                                "Settings",
+                                app.active_view == ActiveView::Settings,
+                                &app.theme,
+                            ) && app.active_view != ActiveView::Settings
+                            {
+                                app.active_view = ActiveView::Settings;
+                                app.trigger_transition();
+                            }
+                        });
+                    });
 
-                ui.separator();
+                ui.add_space(6.0);
 
-                if nav_action_button(ui, "+ New Shell", &app.theme) {
+                // "+ Shell" secondary pill
+                if Button3D::new("Shell")
+                    .small()
+                    .icon(ModernIcon::Plus)
+                    .fill(app.theme.bg_card_color())
+                    .border(with_alpha(app.theme.border_color(), 180))
+                    .text_color(app.theme.text_primary_color())
+                    .show(ui, &app.theme)
+                    .on_hover_text("Open a new local terminal tab")
+                    .clicked()
+                {
                     app.spawn_local_terminal(ctx.clone(), None);
                 }
 
-                // "+ New SSH" — click opens a popup of saved profiles, with a
-                // search field that auto-focuses on open.
+                // "+ SSH" soft-accent CTA + searchable popup
                 {
-                    let ssh_btn = crate::modern::Button3D::new("+ New SSH")
+                    let accent = app.theme.accent_color();
+                    let ssh_btn = Button3D::new("SSH")
                         .small()
-                        .fill(app.theme.accent_color())
-                        .edge(crate::modern::darken(app.theme.accent_color(), 55))
-                        .text_color(app.theme.on_accent_color())
-                        .show(ui, &app.theme);
+                        .icon(ModernIcon::Server)
+                        .fill(with_alpha(accent, 32))
+                        .border(with_alpha(accent, 120))
+                        .text_color(accent)
+                        .show(ui, &app.theme)
+                        .on_hover_text("Connect to a saved SSH profile");
 
                     let popup_id = ui.make_persistent_id("azterm_new_ssh_popup");
                     let search_key = popup_id.with("search_query");
                     let fresh_key = popup_id.with("fresh");
 
-                    // When the popup is closed, wipe the search query and
-                    // mark the next open as "fresh" (so the search field
-                    // auto-focuses once, then yields to normal focus).
                     if !ui.memory(|m| m.is_popup_open(popup_id)) {
                         ui.memory_mut(|m| {
                             m.data.remove::<String>(search_key);
@@ -104,8 +158,6 @@ pub fn render_top_nav(app: &mut AppState, ctx: &egui::Context) {
                         ui.memory_mut(|m| m.toggle_popup(popup_id));
                     }
 
-                    // Deferred actions — the popup closure borrows `app`
-                    // immutably, so anything needing `&mut app` runs after.
                     let mut connect_profile: Option<SshProfile> = None;
                     let mut open_new_profile = false;
                     let mut close_menu = false;
@@ -120,15 +172,14 @@ pub fn render_top_nav(app: &mut AppState, ctx: &egui::Context) {
                             ui.set_max_width(380.0);
 
                             ui.label(
-                                egui::RichText::new("Connect to SSH profile")
+                                egui::RichText::new("Quick Connect (SSH)")
                                     .strong()
                                     .color(app.theme.text_primary_color()),
                             );
                             ui.add_space(4.0);
 
-                            // ---- Search field --------------------------
-                            let mut query: String = ui
-                                .memory(|m| m.data.get_temp(search_key).unwrap_or_default());
+                            let mut query: String =
+                                ui.memory(|m| m.data.get_temp(search_key).unwrap_or_default());
 
                             let search_resp = ui.add(
                                 egui::TextEdit::singleline(&mut query)
@@ -136,11 +187,8 @@ pub fn render_top_nav(app: &mut AppState, ctx: &egui::Context) {
                                     .desired_width(f32::INFINITY),
                             );
 
-                            // Auto-focus the search field on the first
-                            // frame the popup is open. Subsequent frames
-                            // respect whatever the user focuses.
-                            let is_fresh: bool = ui
-                                .memory(|m| m.data.get_temp(fresh_key).unwrap_or(true));
+                            let is_fresh: bool =
+                                ui.memory(|m| m.data.get_temp(fresh_key).unwrap_or(true));
                             if is_fresh {
                                 search_resp.request_focus();
                                 ui.memory_mut(|m| m.data.insert_temp(fresh_key, false));
@@ -185,12 +233,6 @@ pub fn render_top_nav(app: &mut AppState, ctx: &egui::Context) {
                                     );
                                     ui.add_space(10.0);
                                 } else {
-                                    // Scroll list — pinned to a fixed
-                                    // max height so many profiles stay
-                                    // usable without overflowing the
-                                    // screen. egui also repositions the
-                                    // popup above the button if there
-                                    // isn't room below.
                                     egui::ScrollArea::vertical()
                                         .max_height(320.0)
                                         .auto_shrink([false, true])
@@ -199,14 +241,11 @@ pub fn render_top_nav(app: &mut AppState, ctx: &egui::Context) {
                                                 let title = profile.name.clone();
                                                 let subtitle = format!(
                                                     "{}@{}:{}",
-                                                    profile.username,
-                                                    profile.host,
-                                                    profile.port
+                                                    profile.username, profile.host, profile.port
                                                 );
 
                                                 let row_height = 46.0_f32;
-                                                let row_width =
-                                                    ui.available_width().max(220.0);
+                                                let row_width = ui.available_width().max(220.0);
                                                 let (row_rect, _) = ui.allocate_exact_size(
                                                     egui::vec2(row_width, row_height),
                                                     egui::Sense::hover(),
@@ -222,8 +261,7 @@ pub fn render_top_nav(app: &mut AppState, ctx: &egui::Context) {
                                                     );
                                                 }
 
-                                                let inner = row_rect
-                                                    .shrink2(egui::vec2(12.0, 8.0));
+                                                let inner = row_rect.shrink2(egui::vec2(12.0, 8.0));
                                                 ui.allocate_ui_at_rect(inner, |ui| {
                                                     ui.vertical(|ui| {
                                                         ui.label(
@@ -239,9 +277,6 @@ pub fn render_top_nav(app: &mut AppState, ctx: &egui::Context) {
                                                     });
                                                 });
 
-                                                // Full-row click target, added
-                                                // AFTER the labels so it wins
-                                                // hit-testing.
                                                 let row_id = ui
                                                     .id()
                                                     .with("ssh_profile_row")
@@ -272,7 +307,14 @@ pub fn render_top_nav(app: &mut AppState, ctx: &egui::Context) {
                             ui.add_space(2.0);
                             ui.separator();
                             ui.add_space(2.0);
-                            if ui.button("+ New SSH Profile…").clicked() {
+                            if Button3D::new("New SSH Profile…")
+                                .small()
+                                .icon(ModernIcon::Plus)
+                                .ghost()
+                                .text_color(app.theme.accent_color())
+                                .show(ui, &app.theme)
+                                .clicked()
+                            {
                                 open_new_profile = true;
                                 close_menu = true;
                             }
@@ -290,32 +332,80 @@ pub fn render_top_nav(app: &mut AppState, ctx: &egui::Context) {
                     }
                 }
 
-                // Divider between the “open new session” group and the
-                // active-tab layout controls.
-                ui.add_space(4.0);
-                ui.separator();
-                ui.add_space(4.0);
-                                if app.active_view == ActiveView::Terminal {
-                    if crate::modern::accent_button_small(ui, &app.theme, "Split H").on_hover_text("Split active pane side-by-side (Ctrl+Shift+D)").clicked() {
+                if app.active_view == ActiveView::Terminal {
+                    ui.add_space(4.0);
+                    ui.separator();
+                    ui.add_space(2.0);
+
+                    if Button3D::new("Split")
+                        .small()
+                        .ghost()
+                        .icon(ModernIcon::SplitH)
+                        .text_color(app.theme.text_muted_color())
+                        .show(ui, &app.theme)
+                        .on_hover_text("Split active pane side-by-side (Ctrl+Shift+D)")
+                        .clicked()
+                    {
                         app.split_active_pane(SplitDirection::Horizontal, ctx.clone());
                     }
-                    if crate::modern::accent_button_small(ui, &app.theme, "Split V").on_hover_text("Split active pane top-and-bottom (Ctrl+Shift+E)").clicked() {
+                    if Button3D::new("")
+                        .small()
+                        .ghost()
+                        .icon(ModernIcon::SplitV)
+                        .text_color(app.theme.text_muted_color())
+                        .show(ui, &app.theme)
+                        .on_hover_text("Split active pane top-and-bottom (Ctrl+Shift+E)")
+                        .clicked()
+                    {
                         app.split_active_pane(SplitDirection::Vertical, ctx.clone());
                     }
                     if let Some(ws) = app.workspaces.get(app.active_workspace_idx) {
                         if !ws.is_single_pane() {
-                            let max_label = if ws.maximized_session.is_some() { "Restore" } else { "Max" };
-                            if crate::modern::accent_button_small(ui, &app.theme, max_label).on_hover_text("Toggle maximize active pane (Ctrl+Shift+M)").clicked() {
-                                if let Some(ws_mut) = app.workspaces.get_mut(app.active_workspace_idx) {
-                                    ws_mut.maximized_session = if ws_mut.maximized_session.is_some() { None } else { Some(app.active_session_id) };
+                            let max_label = if ws.maximized_session.is_some() {
+                                "Restore"
+                            } else {
+                                "Focus"
+                            };
+                            if Button3D::new(max_label)
+                                .small()
+                                .ghost()
+                                .icon(if ws.maximized_session.is_some() {
+                                    ModernIcon::Restore
+                                } else {
+                                    ModernIcon::Maximize
+                                })
+                                .text_color(app.theme.text_muted_color())
+                                .show(ui, &app.theme)
+                                .on_hover_text("Toggle maximize active pane (Ctrl+Shift+M)")
+                                .clicked()
+                            {
+                                if let Some(ws_mut) =
+                                    app.workspaces.get_mut(app.active_workspace_idx)
+                                {
+                                    ws_mut.maximized_session = if ws_mut.maximized_session.is_some()
+                                    {
+                                        None
+                                    } else {
+                                        Some(app.active_session_id)
+                                    };
                                 }
                             }
                         }
                     }
 
-                    let current_is_multi = app.workspaces.get(app.active_workspace_idx).map_or(false, |w| !w.is_single_pane());
+                    let current_is_multi = app
+                        .workspaces
+                        .get(app.active_workspace_idx)
+                        .map_or(false, |w| !w.is_single_pane());
                     if current_is_multi {
-                        if crate::modern::accent_button_small(ui, &app.theme, "Untile").on_hover_text("Detach tiled panes in this tab into separate tabs").clicked() {
+                        if Button3D::new("Untile")
+                            .small()
+                            .ghost()
+                            .text_color(app.theme.text_muted_color())
+                            .show(ui, &app.theme)
+                            .on_hover_text("Detach tiled panes in this tab into separate tabs")
+                            .clicked()
+                        {
                             app.untile_all_to_tabs();
                         }
                     }
@@ -323,10 +413,20 @@ pub fn render_top_nav(app: &mut AppState, ctx: &egui::Context) {
                     let all_sessions_count = app.sessions.len();
                     let optimal_tabs_count = (all_sessions_count + 15) / 16;
                     let can_tile_more = all_sessions_count >= 2
-                        && (app.workspaces.len() > optimal_tabs_count || app.workspaces.iter().any(|w| w.is_single_pane()));
+                        && (app.workspaces.len() > optimal_tabs_count
+                            || app.workspaces.iter().any(|w| w.is_single_pane()));
 
                     if can_tile_more {
-                        if crate::modern::accent_button_small(ui, &app.theme, "Tile All").on_hover_text("Tile all open tabs into balanced grids (batches of 16 per tab)").clicked() {
+                        if Button3D::new("Tile All")
+                            .small()
+                            .ghost()
+                            .text_color(app.theme.text_muted_color())
+                            .show(ui, &app.theme)
+                            .on_hover_text(
+                                "Tile all open tabs into balanced grids (batches of 16 per tab)",
+                            )
+                            .clicked()
+                        {
                             app.tile_all_tabs();
                         }
                     }
@@ -334,37 +434,62 @@ pub fn render_top_nav(app: &mut AppState, ctx: &egui::Context) {
 
                 if !app.settings.use_system_titlebar {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if crate::modern::Button3D::new("X")
+                        ui.spacing_mut().item_spacing.x = 4.0;
+
+                        // Close button
+                        let close_btn = Button3D::new("")
                             .compact()
-                            .min_size(egui::vec2(28.0, 22.0))
-                            .fill(app.theme.bg_card_color())
-                            .edge(crate::modern::darken(app.theme.bg_card_color(), 40))
-                            .text_color(app.theme.text_primary_color())
-                            .show(ui, &app.theme)
-                            .clicked()
-                        {
+                            .ghost()
+                            .rounding(6.0)
+                            .min_size(egui::vec2(28.0, 24.0))
+                            .icon(ModernIcon::Close)
+                            .text_color(app.theme.text_muted_color())
+                            .show(ui, &app.theme);
+                        if close_btn.hovered() {
+                            ui.painter().rect_filled(
+                                close_btn.rect,
+                                6.0,
+                                with_alpha(app.theme.danger_color(), 210),
+                            );
+                            paint_icon(
+                                ui.painter(),
+                                close_btn.rect.shrink(4.0),
+                                ModernIcon::Close,
+                                egui::Color32::WHITE,
+                            );
+                        }
+                        if close_btn.clicked() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
 
                         let is_max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-                        let max_icon = if is_max { "Restore" } else { "Max" };
-                        if crate::modern::Button3D::new(max_icon)
+                        if Button3D::new("")
                             .compact()
-                            .min_size(egui::vec2(44.0, 22.0))
-                            .fill(app.theme.bg_card_color())
-                            .edge(crate::modern::darken(app.theme.bg_card_color(), 40))
-                            .text_color(app.theme.text_primary_color())
+                            .ghost()
+                            .rounding(6.0)
+                            .min_size(egui::vec2(28.0, 24.0))
+                            .icon(if is_max {
+                                ModernIcon::Restore
+                            } else {
+                                ModernIcon::Maximize
+                            })
+                            .text_color(app.theme.text_muted_color())
                             .show(ui, &app.theme)
                             .clicked()
                         {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_max));
                         }
 
-                        if ui.add(
-                            egui::Button::new(egui::RichText::new("-").size(14.0).color(app.theme.text_primary_color()))
-                                .min_size(egui::vec2(28.0, 22.0))
-                                .fill(egui::Color32::TRANSPARENT)
-                        ).clicked() {
+                        if Button3D::new("")
+                            .compact()
+                            .ghost()
+                            .rounding(6.0)
+                            .min_size(egui::vec2(28.0, 24.0))
+                            .icon(ModernIcon::Minimize)
+                            .text_color(app.theme.text_muted_color())
+                            .show(ui, &app.theme)
+                            .clicked()
+                        {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                         }
 
@@ -375,7 +500,8 @@ pub fn render_top_nav(app: &mut AppState, ctx: &egui::Context) {
                                 egui::Sense::click_and_drag(),
                             );
                             if drag_resp.drag_started_by(egui::PointerButton::Primary)
-                                || (drag_resp.hovered() && ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary)))
+                                || (drag_resp.hovered()
+                                    && ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary)))
                             {
                                 ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                             }
@@ -395,28 +521,30 @@ pub fn render_tabs_bar(app: &mut AppState, ctx: &egui::Context) {
         return;
     }
 
+    let border_col = with_alpha(app.theme.border_color(), 140);
     egui::TopBottomPanel::top("session_tabs_bar")
         .frame(
             egui::Frame::none()
-                .stroke(egui::Stroke::new(1.0_f32, app.theme.border_color()))
-                .inner_margin(egui::Margin::symmetric(14.0, 4.0)),
+                .fill(with_alpha(app.theme.bg_panel_color(), 235))
+                .inner_margin(egui::Margin::symmetric(12.0, 4.0)),
         )
         .show(ctx, |ui| {
-            let bar_rect = ui.painter().clip_rect();
-            let base = app.theme.bg_panel_color().linear_multiply(0.85);
-            crate::modern::gradient_rect(
-                ui.painter(),
-                bar_rect,
-                crate::modern::lighten(base, 10),
-                crate::modern::darken(base, 12),
+            let panel_rect = ui.max_rect().expand2(egui::vec2(12.0, 4.0));
+            ui.painter().line_segment(
+                [
+                    egui::pos2(panel_rect.left(), panel_rect.bottom()),
+                    egui::pos2(panel_rect.right(), panel_rect.bottom()),
+                ],
+                egui::Stroke::new(1.0_f32, border_col),
             );
+
             let mut transition_pending = false;
             ui.horizontal(|ui| {
                 let mut tab_to_close: Option<usize> = None;
                 let avail_w = (ui.available_width() - 20.0).max(100.0);
                 let num_tabs = app.workspaces.len() as f32;
-                let computed_tab_width = ((avail_w / num_tabs) - 6.0).clamp(90.0, 200.0);
-                let max_chars = ((computed_tab_width - 32.0) / 7.2).max(4.0) as usize;
+                let computed_tab_width = ((avail_w / num_tabs) - 6.0).clamp(100.0, 210.0);
+                let max_chars = ((computed_tab_width - 42.0) / 7.2).max(4.0) as usize;
 
                 egui::ScrollArea::horizontal()
                     .auto_shrink([false, false])
@@ -424,11 +552,12 @@ pub fn render_tabs_bar(app: &mut AppState, ctx: &egui::Context) {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             for (i, ws) in app.workspaces.iter().enumerate() {
-                                let is_active = app.active_view == ActiveView::Terminal && app.active_workspace_idx == i;
+                                let is_active = app.active_view == ActiveView::Terminal
+                                    && app.active_workspace_idx == i;
                                 let tab_title = if ws.is_single_pane() {
                                     ws.title.clone()
                                 } else {
-                                    format!("{} ({} Panes)", ws.title, ws.leaves().len())
+                                    format!("{} ({} panes)", ws.title, ws.leaves().len())
                                 };
 
                                 let label_text = if tab_title.len() > max_chars {
@@ -447,8 +576,15 @@ pub fn render_tabs_bar(app: &mut AppState, ctx: &egui::Context) {
                                     &app.theme,
                                 );
 
-                                let chip_rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(computed_tab_width, 26.0));
-                                let chip_resp = ui.interact(chip_rect, ui.id().with("chip_drag").with(ws.id), egui::Sense::drag());
+                                let chip_rect = egui::Rect::from_min_size(
+                                    ui.cursor().min,
+                                    egui::vec2(computed_tab_width, 26.0),
+                                );
+                                let chip_resp = ui.interact(
+                                    chip_rect,
+                                    ui.id().with("chip_drag").with(ws.id),
+                                    egui::Sense::drag(),
+                                );
                                 if chip_resp.drag_started_by(egui::PointerButton::Primary) {
                                     app.dragging_tab_idx = Some(i);
                                 }
@@ -457,10 +593,6 @@ pub fn render_tabs_bar(app: &mut AppState, ctx: &egui::Context) {
                                     app.active_workspace_idx = i;
                                     app.active_session_id = ws.root.first_leaf();
                                     app.active_view = ActiveView::Terminal;
-                                    // Deferred: firing trigger_transition() here would
-                                    // need &mut app while the workspaces iterator is
-                                    // still borrowing app. Set a flag and fire after
-                                    // the loop exits.
                                     transition_pending = true;
                                 }
 
@@ -478,11 +610,6 @@ pub fn render_tabs_bar(app: &mut AppState, ctx: &egui::Context) {
                 }
 
                 if let Some(i) = tab_to_close {
-                    // Route each leaf through close_session so the daemon
-                    // is told to kill the PTY, scrollback files are
-                    // removed, and the tile tree is updated. Then
-                    // reconcile to drop any leaves that had already died
-                    // on their own (daemon exit, PTY closed).
                     let leaves = app.workspaces[i].leaves();
                     for leaf_id in leaves {
                         if app.sessions.iter().any(|s| s.id == leaf_id) {
@@ -499,34 +626,70 @@ pub fn render_tabs_bar(app: &mut AppState, ctx: &egui::Context) {
 pub fn render_status_bar(app: &mut AppState, ctx: &egui::Context) {
     app.sftp.poll_transfers(ctx);
 
+    let border_col = with_alpha(app.theme.border_color(), 160);
     egui::TopBottomPanel::bottom("bottom_status_bar")
-        .frame(egui::Frame::none().inner_margin(egui::Margin::symmetric(14.0, 4.0)))
+        .frame(
+            egui::Frame::none()
+                .fill(app.theme.bg_panel_color())
+                .inner_margin(egui::Margin::symmetric(12.0, 4.0)),
+        )
         .show(ctx, |ui| {
-            let bar_rect = ui.painter().clip_rect();
-            let base = app.theme.bg_panel_color();
-            crate::modern::gradient_rect(
-                ui.painter(),
-                bar_rect,
-                crate::modern::lighten(base, 6),
-                crate::modern::darken(base, 14),
+            let panel_rect = ui.max_rect().expand2(egui::vec2(12.0, 4.0));
+            ui.painter().line_segment(
+                [
+                    egui::pos2(panel_rect.left(), panel_rect.top()),
+                    egui::pos2(panel_rect.right(), panel_rect.top()),
+                ],
+                egui::Stroke::new(1.0_f32, border_col),
             );
+
             ui.horizontal(|ui| {
                 if let Some(session) = app.sessions.iter().find(|s| s.id == app.active_session_id) {
-                    let info = match &session.session_type {
-                        SessionType::Local { working_dir } => format!("Active Shell [{}]: {}", session.id, working_dir),
-                        SessionType::Ssh { profile_id } => format!("Active Target [{}]: {}", session.id, profile_id),
+                    let alive = !session.session_ended();
+                    let dot_col = if alive {
+                        app.theme.success_color()
+                    } else {
+                        app.theme.danger_color()
                     };
-                    ui.label(egui::RichText::new(info).small().color(app.theme.text_muted_color()));
+                    let (dot_r, _) =
+                        ui.allocate_exact_size(egui::vec2(10.0, 14.0), egui::Sense::hover());
+                    ui.painter().circle_filled(dot_r.center(), 3.2, dot_col);
+
+                    let info = match &session.session_type {
+                        SessionType::Local { working_dir } => {
+                            format!("Local #{} · {}", session.id, working_dir)
+                        }
+                        SessionType::Ssh { profile_id } => {
+                            format!("SSH #{} · {}", session.id, profile_id)
+                        }
+                    };
+                    ui.label(
+                        egui::RichText::new(info)
+                            .small()
+                            .color(app.theme.text_muted_color()),
+                    );
                 }
 
+                ui.add_space(4.0);
                 ui.separator();
+                ui.add_space(2.0);
 
-                let sftp_btn_text = if app.settings.show_sftp_split_view {
-                    "SFTP Drawer: OPEN"
+                let drawer_open = app.settings.show_sftp_split_view;
+                let sftp_btn = if drawer_open {
+                    Button3D::new("SFTP Drawer")
+                        .compact()
+                        .icon(ModernIcon::PanelRight)
+                        .fill(with_alpha(app.theme.accent_color(), 30))
+                        .border(with_alpha(app.theme.accent_color(), 120))
+                        .text_color(app.theme.accent_color())
                 } else {
-                    "SFTP Drawer: CLOSED"
+                    Button3D::new("SFTP Drawer")
+                        .compact()
+                        .ghost()
+                        .icon(ModernIcon::PanelRight)
+                        .text_color(app.theme.text_muted_color())
                 };
-                if nav_tab_button(ui, sftp_btn_text, app.settings.show_sftp_split_view, &app.theme) {
+                if sftp_btn.show(ui, &app.theme).clicked() {
                     app.settings.show_sftp_split_view = !app.settings.show_sftp_split_view;
                     app.settings.save();
                     app.trigger_transition();
@@ -540,7 +703,14 @@ pub fn render_status_bar(app: &mut AppState, ctx: &egui::Context) {
                 if app.settings.check_updates {
                     if let Some(ref update_tag) = app.available_update {
                         ui.separator();
-                        if nav_action_button(ui, &format!("Update: {}", update_tag), &app.theme) {
+                        if Button3D::new(format!("Update {}", update_tag))
+                            .compact()
+                            .fill(with_alpha(app.theme.accent_color(), 34))
+                            .border(with_alpha(app.theme.accent_color(), 130))
+                            .text_color(app.theme.accent_color())
+                            .show(ui, &app.theme)
+                            .clicked()
+                        {
                             app.show_update_modal = true;
                         }
                     }
@@ -548,10 +718,14 @@ pub fn render_status_bar(app: &mut AppState, ctx: &egui::Context) {
 
                 if let Some((ref text, is_error, _)) = app.sftp.transfer_status {
                     ui.separator();
-                    let col = if is_error { app.theme.danger_color() } else { app.theme.accent_color() };
+                    let col = if is_error {
+                        app.theme.danger_color()
+                    } else {
+                        app.theme.accent_color()
+                    };
                     let resp = ui.add(
                         egui::Button::new(egui::RichText::new(text).small().color(col))
-                            .fill(egui::Color32::TRANSPARENT)
+                            .fill(egui::Color32::TRANSPARENT),
                     );
                     if resp.clicked() {
                         app.sftp.show_transfer_history = true;
@@ -560,28 +734,53 @@ pub fn render_status_bar(app: &mut AppState, ctx: &egui::Context) {
 
                 if let Some((msg, time)) = &app.toast_message {
                     if time.elapsed().as_secs_f32() < 3.0 {
-                        ui.with_layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
-                            egui::Frame::none()
-                                .fill(app.theme.bg_card_color())
-                                .stroke(egui::Stroke::new(1.0_f32, app.theme.accent_color()))
-                                .rounding(4.0)
-                                .inner_margin(egui::Margin::symmetric(12.0, 2.0))
-                                .show(ui, |ui| {
-                                    ui.label(egui::RichText::new(msg).color(app.theme.accent_color()).strong().small());
-                                });
-                        });
+                        ui.with_layout(
+                            egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+                            |ui| {
+                                egui::Frame::none()
+                                    .fill(app.theme.bg_card_color())
+                                    .stroke(egui::Stroke::new(
+                                        1.0_f32,
+                                        with_alpha(app.theme.accent_color(), 140),
+                                    ))
+                                    .rounding(99.0)
+                                    .inner_margin(egui::Margin::symmetric(12.0, 2.0))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            egui::RichText::new(msg)
+                                                .color(app.theme.accent_color())
+                                                .strong()
+                                                .small(),
+                                        );
+                                    });
+                            },
+                        );
                     }
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if let Some(session) = app.sessions.iter().find(|s| s.id == app.active_session_id) {
+                    if let Some(session) =
+                        app.sessions.iter().find(|s| s.id == app.active_session_id)
+                    {
                         let scroll_info = if session.scroll_offset > 0 {
-                            format!("-{} lines | {}x{}", session.scroll_offset, session.cols, session.rows)
+                            format!(
+                                "-{} lines  ·  {}×{}",
+                                session.scroll_offset, session.cols, session.rows
+                            )
                         } else {
-                            format!("{}x{}", session.cols, session.rows)
+                            format!("{}×{}", session.cols, session.rows)
                         };
-                        let col = if session.scroll_offset > 0 { app.theme.accent_color() } else { app.theme.text_muted_color() };
-                        ui.label(egui::RichText::new(scroll_info).small().color(col));
+                        let col = if session.scroll_offset > 0 {
+                            app.theme.accent_color()
+                        } else {
+                            app.theme.text_muted_color()
+                        };
+                        ui.label(
+                            egui::RichText::new(scroll_info)
+                                .small()
+                                .monospace()
+                                .color(col),
+                        );
                     }
                 });
             });

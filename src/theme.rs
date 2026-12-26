@@ -113,20 +113,20 @@ impl ThemeConfig {
             ansi_idx_to_color_extended(idx)
         }
     }
-
-    pub fn card_frame(&self) -> egui::Frame {
-        // Modern elevation: soft drop shadow so the card reads as
-        // floating slightly above the panel background.
+pub fn card_frame(&self) -> egui::Frame {
         egui::Frame::none()
             .fill(self.bg_card_color())
-            .stroke(egui::Stroke::new(1.0_f32, self.border_color()))
+            .stroke(egui::Stroke::new(
+                1.0_f32,
+                crate::modern::with_alpha(self.border_color(), 170),
+            ))
             .rounding(10.0)
             .inner_margin(egui::Margin::same(14.0))
             .shadow(egui::epaint::Shadow {
                 offset: egui::vec2(0.0, 6.0),
                 blur: 20.0,
                 spread: 0.0,
-                color: egui::Color32::from_black_alpha(110),
+                color: egui::Color32::from_black_alpha(if self.is_light() { 24 } else { 70 }),
             })
     }
 
@@ -135,20 +135,16 @@ impl ThemeConfig {
         !crate::modern::is_dark(self.bg_main_color())
     }
 
-    /// Push this theme's colors into egui's global style so native
-    /// widgets (Window frames, TextEdit backgrounds, ComboBox dropdowns,
-    /// popup menus, ScrollArea backgrounds, ...) match the rest of the
-    /// app. Uses `style_mut` for in-place mutation — cheap enough to
-    /// call every frame from `AppState::update()`.
     pub fn apply_to_egui(&self, ctx: &egui::Context) {
         let visuals = self.build_visuals();
         ctx.style_mut(|style| {
             style.visuals = visuals;
+            style.spacing.item_spacing = egui::vec2(8.0, 6.0);
         });
     }
 
     fn build_visuals(&self) -> egui::Visuals {
-        use crate::modern::{darken, lighten};
+        use crate::modern::{darken, lighten, mix_color, with_alpha};
 
         let bg_main = self.bg_main_color();
         let bg_panel = self.bg_panel_color();
@@ -168,81 +164,69 @@ impl ThemeConfig {
             egui::Visuals::dark()
         };
 
-        // ---- Window / popup chrome --------------------------------
         v.window_fill = bg_panel;
-        v.window_stroke = egui::Stroke::new(1.0_f32, border);
+        v.window_stroke = egui::Stroke::new(1.0_f32, with_alpha(border, 190));
         v.window_shadow = egui::epaint::Shadow {
-            offset: egui::vec2(0.0, 8.0),
+            offset: egui::vec2(0.0, 10.0),
             blur: 28.0,
             spread: 0.0,
-            color: egui::Color32::from_black_alpha(if light { 80 } else { 160 }),
+            color: egui::Color32::from_black_alpha(if light { 45 } else { 130 }),
         };
         v.window_rounding = egui::Rounding::same(10.0);
         v.popup_shadow = v.window_shadow;
-        v.menu_rounding = egui::Rounding::same(6.0);
+        v.menu_rounding = egui::Rounding::same(8.0);
 
-        // ---- Base fills --------------------------------------------
-        // panel_fill: our own TopBottomPanels use Frame with explicit
-        // fills, but CentralPanel and background gaps use this.
         v.panel_fill = bg_main;
-        // extreme_bg_color: TextEdit background (this is the one that
-        // was making every input field dark).
-        v.extreme_bg_color = bg_card;
-        // faint_bg_color: alternating rows / striped widgets.
-        v.faint_bg_color = bg_card.linear_multiply(0.6);
-        // code_bg_color: monospace blocks in RichText.
+        v.extreme_bg_color = if light {
+            egui::Color32::WHITE
+        } else {
+            darken(bg_card, 8)
+        };
+        v.faint_bg_color = with_alpha(bg_card, 90);
         v.code_bg_color = bg_card;
 
-        // ---- Text --------------------------------------------------
         v.override_text_color = Some(text);
         v.hyperlink_color = accent;
 
-        // ---- Text selection highlight ------------------------------
-        v.selection.bg_fill = accent;
+        v.selection.bg_fill = with_alpha(accent, 90);
         v.selection.stroke = egui::Stroke::new(1.0_f32, on_accent);
 
-        // ---- Widget states -----------------------------------------
-        let card_hovered = lighten(bg_card, if light { 12 } else { 22 });
-        let card_active = darken(bg_card, if light { 10 } else { 18 });
+        let card_hovered = if light { darken(bg_card, 10) } else { lighten(bg_card, 16) };
+        let card_active = darken(bg_card, 14);
+        let soft_border = with_alpha(border, 165);
 
         let w = &mut v.widgets;
 
-        // Inactive (default)
         w.inactive.bg_fill = bg_card;
         w.inactive.weak_bg_fill = bg_card;
-        w.inactive.bg_stroke = egui::Stroke::new(1.0_f32, border);
+        w.inactive.bg_stroke = egui::Stroke::new(1.0_f32, soft_border);
         w.inactive.fg_stroke = egui::Stroke::new(1.0_f32, text);
         w.inactive.rounding = egui::Rounding::same(6.0);
 
-        // Hovered
         w.hovered.bg_fill = card_hovered;
         w.hovered.weak_bg_fill = card_hovered;
-        w.hovered.bg_stroke = egui::Stroke::new(1.0_f32, accent);
+        w.hovered.bg_stroke = egui::Stroke::new(1.0_f32, mix_color(soft_border, accent, 0.65));
         w.hovered.fg_stroke = egui::Stroke::new(1.0_f32, text);
         w.hovered.rounding = egui::Rounding::same(6.0);
 
-        // Active (pressed)
         w.active.bg_fill = card_active;
         w.active.weak_bg_fill = card_active;
         w.active.bg_stroke = egui::Stroke::new(1.0_f32, accent);
         w.active.fg_stroke = egui::Stroke::new(1.0_f32, text);
         w.active.rounding = egui::Rounding::same(6.0);
 
-        // Open (dropdown expanded)
         w.open.bg_fill = bg_card;
         w.open.weak_bg_fill = bg_card;
         w.open.bg_stroke = egui::Stroke::new(1.0_f32, accent);
         w.open.fg_stroke = egui::Stroke::new(1.0_f32, text);
         w.open.rounding = egui::Rounding::same(6.0);
 
-        // Non-interactive (labels, separators)
         w.noninteractive.bg_fill = bg_panel;
         w.noninteractive.weak_bg_fill = bg_panel;
-        w.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, border);
+        w.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, with_alpha(border, 120));
         w.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, text_muted);
         w.noninteractive.rounding = egui::Rounding::same(6.0);
 
-        // Misc
         v.slider_trailing_fill = true;
         v.warn_fg_color = accent_hover;
         v.error_fg_color = danger;
@@ -1112,43 +1096,38 @@ pub fn ansi_idx_to_color_extended(idx: u8) -> egui::Color32 {
         _ => egui::Color32::WHITE,
     }
 }
-
 pub fn nav_tab_button(ui: &mut egui::Ui, text: &str, is_active: bool, theme: &ThemeConfig) -> bool {
+    let accent = theme.accent_color();
     let btn = if is_active {
-        let fill = theme.accent_color();
         crate::modern::Button3D::new(text)
             .small()
-            .fill(fill)
-            .edge(crate::modern::darken(fill, 55))
-            .text_color(theme.on_accent_color())
+            .rounding(6.0)
+            .fill(theme.bg_card_color())
+            .border(crate::modern::with_alpha(accent, 140))
+            .text_color(theme.text_primary_color())
     } else {
         crate::modern::Button3D::new(text)
             .small()
-            .fill(theme.bg_card_color())
-            .edge(crate::modern::darken(theme.bg_card_color(), 40))
-            .text_color(theme.text_primary_color())
+            .ghost()
+            .rounding(6.0)
+            .text_color(theme.text_muted_color())
     };
     btn.show(ui, theme).clicked()
 }
 
 pub fn nav_action_button(ui: &mut egui::Ui, text: &str, theme: &ThemeConfig) -> bool {
-    // Accent face + darker-accent depth band — same recipe as the active
-    // nav tab and the toolbar buttons. Text color comes from the theme's
-    // on_accent_color(), which respects an explicit override if the
-    // user set one in Settings, otherwise picks by WCAG contrast.
-    let fill = theme.accent_color();
     crate::modern::Button3D::new(text)
         .small()
-        .fill(fill)
-        .edge(crate::modern::darken(fill, 55))
-        .text_color(theme.on_accent_color())
+        .fill(theme.bg_card_color())
+        .border(crate::modern::with_alpha(theme.border_color(), 180))
+        .text_color(theme.text_primary_color())
         .show(ui, theme)
         .clicked()
 }
 
-pub const SESSION_TAB_HEIGHT: f32 = 30.0;
-pub const SESSION_TAB_DEPTH: f32 = 3.0;
-pub const SESSION_TAB_LIFT: f32 = 2.0;
+pub const SESSION_TAB_HEIGHT: f32 = 28.0;
+pub const SESSION_TAB_DEPTH: f32 = 0.0;
+pub const SESSION_TAB_LIFT: f32 = 0.0;
 pub const SESSION_TAB_TOTAL_H: f32 = SESSION_TAB_HEIGHT + SESSION_TAB_DEPTH + SESSION_TAB_LIFT;
 
 pub fn session_tab_chip(
@@ -1160,131 +1139,88 @@ pub fn session_tab_chip(
     show_close: bool,
     theme: &ThemeConfig,
 ) -> (bool, bool) {
-    use crate::modern::{accent_glow, darken, lighten};
+    use crate::modern::{mix_color, paint_icon, with_alpha, ModernIcon};
 
     let height = SESSION_TAB_HEIGHT;
-    let depth = SESSION_TAB_DEPTH;
-    let lift = if is_active { 0.0 } else { SESSION_TAB_LIFT };
-
-    let total_size = egui::vec2(width, height + depth + lift);
-    let (outer_rect, response) = ui.allocate_exact_size(total_size, egui::Sense::click());
+    let total_size = egui::vec2(width, height);
+    let (rect, response) = ui.allocate_exact_size(total_size, egui::Sense::click());
 
     let mut close_clicked = response.middle_clicked();
     let mut clicked = response.clicked();
-
     let hovered = response.hovered();
-    let pressed = response.is_pointer_button_down_on();
 
-    // Idle tabs sit at +lift so the depth band below is visible. Hover
-    // lifts them the rest of the way; pressing pushes them down onto the
-    // shadow (classic 3D button behaviour).
-    let base_y = outer_rect.min.y + lift;
-    let body_top = if pressed {
-        base_y + depth
-    } else if hovered && !is_active {
-        base_y - lift * 0.6
-    } else {
-        base_y
-    };
-
-    let body_rect = egui::Rect::from_min_size(
-        egui::pos2(outer_rect.min.x, body_top),
-        egui::vec2(width, height),
-    );
-    let shadow_rect = egui::Rect::from_min_size(
-        egui::pos2(body_rect.min.x, body_rect.min.y + depth),
-        egui::vec2(width, height),
-    );
-
-    if !ui.is_rect_visible(outer_rect) {
+    if !ui.is_rect_visible(rect) {
         return (clicked, close_clicked);
     }
 
-    // Colour palette per state.
-    let (body_fill, edge_fill, text_color) = if is_active {
-        (
-            lighten(theme.bg_card_color(), 10),
-            theme.accent_color(),
-            theme.text_primary_color(),
-        )
-    } else if hovered {
-        (
-            lighten(theme.bg_main_color(), 24),
-            darken(theme.bg_main_color(), 60),
-            theme.text_primary_color(),
-        )
+    let hov_t = ui.ctx().animate_bool(response.id.with("tab_hov"), hovered);
+
+    let active_fill = theme.bg_card_color();
+    let idle_fill = egui::Color32::TRANSPARENT;
+    let hover_fill = with_alpha(theme.bg_card_color(), 150);
+
+    let body_fill = if is_active {
+        active_fill
     } else {
-        (
-            theme.bg_main_color(),
-            darken(theme.bg_main_color(), 55),
-            theme.text_muted_color(),
-        )
+        mix_color(idle_fill, hover_fill, hov_t)
     };
 
-    // Border colour: full accent when active, translucent accent on hover,
-    // neutral otherwise.
     let border_color = if is_active {
-        theme.accent_color()
-    } else if hovered {
-        egui::Color32::from_rgba_unmultiplied(
-            theme.accent_color().r(),
-            theme.accent_color().g(),
-            theme.accent_color().b(),
-            150,
-        )
+        with_alpha(theme.border_color(), 210)
     } else {
-        theme.border_color()
+        mix_color(egui::Color32::TRANSPARENT, with_alpha(theme.border_color(), 130), hov_t)
     };
 
-    // Soft accent halo behind the active tab.
-    if is_active {
-        accent_glow(ui.painter(), body_rect, theme.accent_color(), 8.0, 0.55, 1.0);
-    }
+    let text_color = if is_active {
+        theme.text_primary_color()
+    } else {
+        mix_color(theme.text_muted_color(), theme.text_primary_color(), hov_t)
+    };
 
-    // Depth band beneath the body — this is the visual that sells 3D.
-    if !pressed {
+    if body_fill != egui::Color32::TRANSPARENT {
         ui.painter()
-            .rect_filled(shadow_rect, egui::Rounding::same(8.0), edge_fill);
+            .rect_filled(rect, egui::Rounding::same(7.0), body_fill);
     }
 
-    // Body.
-    ui.painter()
-        .rect_filled(body_rect, egui::Rounding::same(7.0), body_fill);
+    if border_color != egui::Color32::TRANSPARENT {
+        ui.painter().rect_stroke(
+            rect,
+            egui::Rounding::same(7.0),
+            egui::Stroke::new(1.0_f32, border_color),
+        );
+    }
 
-    // Border ring.
-    ui.painter().rect_stroke(
-        body_rect,
-        egui::Rounding::same(7.0),
-        egui::Stroke::new(if is_active { 1.6_f32 } else { 1.0_f32 }, border_color),
-    );
-
-    // Accent stripe across the top of the active tab — reads like a
-    // bookmark tab marker.
+    // Crisp 2px accent indicator along the bottom of the active tab.
     if is_active {
-        let stripe_rect = egui::Rect::from_min_size(
-            egui::pos2(body_rect.min.x + 3.0, body_rect.min.y + 1.5),
-            egui::vec2(body_rect.width() - 6.0, 2.5),
+        let bar = egui::Rect::from_min_size(
+            egui::pos2(rect.min.x + 8.0, rect.max.y - 2.5),
+            egui::vec2((rect.width() - 16.0).max(0.0), 2.0),
         );
         ui.painter()
-            .rect_filled(stripe_rect, egui::Rounding::same(2.0), theme.accent_color());
+            .rect_filled(bar, egui::Rounding::same(1.0), theme.accent_color());
     }
 
-    // Title.
+    // Small status dot on active tab.
+    if is_active {
+        ui.painter().circle_filled(
+            egui::pos2(rect.min.x + 11.0, rect.center().y),
+            3.0,
+            theme.accent_color(),
+        );
+    }
+
     let font_id = egui::TextStyle::Body.resolve(ui.style());
     let galley = ui
         .painter()
-        .layout_no_wrap(title.to_string(), font_id.clone(), text_color);
-    let text_pos = egui::pos2(
-        body_rect.min.x + 10.0,
-        body_rect.center().y - galley.size().y / 2.0,
-    );
-    ui.painter().galley(text_pos, galley, egui::Color32::WHITE);
+        .layout_no_wrap(title.to_string(), font_id, text_color);
+    let text_left = if is_active { rect.min.x + 20.0 } else { rect.min.x + 10.0 };
+    let text_pos = egui::pos2(text_left, rect.center().y - galley.size().y * 0.5);
+    ui.painter().galley(text_pos, galley, text_color);
 
-    // Close button — always-visible soft circle, bright red on hover.
     if show_close {
         let close_rect = egui::Rect::from_center_size(
-            egui::pos2(body_rect.right() - 14.0, body_rect.center().y),
-            egui::vec2(18.0, 18.0),
+            egui::pos2(rect.right() - 13.0, rect.center().y),
+            egui::vec2(16.0, 16.0),
         );
         let close_resp = ui.interact(
             close_rect,
@@ -1297,67 +1233,101 @@ pub fn session_tab_chip(
             clicked = false;
         }
 
-        let (x_color, circle_fill) = if close_resp.hovered() {
-            (egui::Color32::WHITE, theme.danger_color())
-        } else {
-            let alpha = if is_active { 60 } else { 35 };
-            (
-                text_color,
-                egui::Color32::from_rgba_unmultiplied(
-                    theme.text_muted_color().r(),
-                    theme.text_muted_color().g(),
-                    theme.text_muted_color().b(),
-                    alpha,
-                ),
-            )
-        };
+        let close_hov = close_resp.hovered();
+        let show_x = is_active || hovered || close_hov;
+        if show_x {
+            if close_hov {
+                ui.painter().circle_filled(
+                    close_rect.center(),
+                    7.5,
+                    with_alpha(theme.danger_color(), 210),
+                );
+            }
+            let x_col = if close_hov {
+                egui::Color32::WHITE
+            } else {
+                with_alpha(text_color, 180)
+            };
+            paint_icon(ui.painter(), close_rect.shrink(2.0), ModernIcon::Close, x_col);
+        }
+    }
 
-        ui.painter()
-            .circle_filled(close_rect.center(), 8.5, circle_fill);
-
-        ui.painter().text(
-            close_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            "×",
-            egui::FontId::proportional(13.0),
-            x_color,
-        );
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
 
     (clicked, close_clicked)
 }
 
-pub fn toggle_switch(ui: &mut egui::Ui, value: &mut bool, text: &str, theme: &ThemeConfig) -> egui::Response {
+pub fn toggle_switch(
+    ui: &mut egui::Ui,
+    value: &mut bool,
+    text: &str,
+    theme: &ThemeConfig,
+) -> egui::Response {
     ui.horizontal(|ui| {
-        let desired_size = egui::vec2(36.0, 18.0);
+        let desired_size = egui::vec2(38.0, 20.0);
         let (rect, mut response) = ui.allocate_exact_size(desired_size, egui::Sense::click());
         if response.clicked() {
             *value = !*value;
             response.mark_changed();
         }
         if ui.is_rect_visible(rect) {
-            let how_on = if *value { 1.0 } else { 0.0 };
-            let bg = if *value { theme.accent_color() } else { egui::Color32::from_rgb(51, 65, 85) };
+            let t = ui.ctx().animate_bool(response.id, *value);
+            let off_bg = crate::modern::with_alpha(theme.border_color(), 180);
+            let on_bg = theme.accent_color();
+            let bg = crate::modern::mix_color(off_bg, on_bg, t);
             let radius = 0.5 * rect.height();
             ui.painter().rect_filled(rect, radius, bg);
-            let circle_x = egui::lerp((rect.left() + radius)..=(rect.right() - radius), how_on);
+            ui.painter().rect_stroke(
+                rect,
+                radius,
+                egui::Stroke::new(
+                    1.0_f32,
+                    crate::modern::mix_color(
+                        crate::modern::with_alpha(theme.border_color(), 220),
+                        crate::modern::lighten(on_bg, 25),
+                        t,
+                    ),
+                ),
+            );
+            let circle_x = egui::lerp((rect.left() + radius)..=(rect.right() - radius), t);
             let center = egui::pos2(circle_x, rect.center().y);
-            ui.painter().circle_filled(center, radius - 2.5, egui::Color32::WHITE);
+            ui.painter()
+                .circle_filled(center, radius - 3.0, egui::Color32::WHITE);
+        }
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         if !text.is_empty() {
             ui.label(egui::RichText::new(text).color(theme.text_primary_color()));
         }
         response
-    }).inner
+    })
+    .inner
 }
 
-pub fn setting_row_toggle(ui: &mut egui::Ui, title: &str, desc: &str, value: &mut bool, theme: &ThemeConfig) -> bool {
+pub fn setting_row_toggle(
+    ui: &mut egui::Ui,
+    title: &str,
+    desc: &str,
+    value: &mut bool,
+    theme: &ThemeConfig,
+) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
-            ui.label(egui::RichText::new(title).strong().color(theme.text_primary_color()));
+            ui.label(
+                egui::RichText::new(title)
+                    .strong()
+                    .color(theme.text_primary_color()),
+            );
             if !desc.is_empty() {
-                ui.label(egui::RichText::new(desc).small().color(theme.text_muted_color()));
+                ui.label(
+                    egui::RichText::new(desc)
+                        .small()
+                        .color(theme.text_muted_color()),
+                );
             }
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1376,25 +1346,39 @@ pub fn setting_row_disabled(ui: &mut egui::Ui, title: &str, desc: &str, value: b
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(title).strong().color(egui::Color32::from_rgb(148, 163, 184)));
                 ui.label(
-                    egui::RichText::new("[Soon]")
+                    egui::RichText::new(title)
+                        .strong()
+                        .color(egui::Color32::from_rgb(148, 163, 184)),
+                );
+                ui.label(
+                    egui::RichText::new("Planned")
                         .small()
                         .color(egui::Color32::from_rgb(100, 116, 139)),
                 );
             });
             if !desc.is_empty() {
-                ui.label(egui::RichText::new(desc).small().color(egui::Color32::from_rgb(71, 85, 105)));
+                ui.label(
+                    egui::RichText::new(desc)
+                        .small()
+                        .color(egui::Color32::from_rgb(71, 85, 105)),
+                );
             }
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let desired_size = egui::vec2(36.0, 18.0);
+            let desired_size = egui::vec2(38.0, 20.0);
             let (rect, _response) = ui.allocate_exact_size(desired_size, egui::Sense::hover());
             let radius = 0.5 * rect.height();
-            ui.painter().rect_filled(rect, radius, egui::Color32::from_rgb(30, 41, 59));
-            let circle_x = if value { rect.right() - radius } else { rect.left() + radius };
+            ui.painter()
+                .rect_filled(rect, radius, egui::Color32::from_rgb(30, 41, 59));
+            let circle_x = if value {
+                rect.right() - radius
+            } else {
+                rect.left() + radius
+            };
             let center = egui::pos2(circle_x, rect.center().y);
-            ui.painter().circle_filled(center, radius - 2.5, egui::Color32::from_rgb(71, 85, 105));
+            ui.painter()
+                .circle_filled(center, radius - 3.0, egui::Color32::from_rgb(71, 85, 105));
         });
     });
     ui.add_space(6.0);

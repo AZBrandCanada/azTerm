@@ -1,4 +1,5 @@
 // src/ui/sftp_view.rs
+use crate::modern::{with_alpha, Button3D, ModernIcon};
 use crate::sftp::{PaneBrowser, SftpTarget};
 use crate::ssh::SshStore;
 use crate::AppState;
@@ -12,15 +13,26 @@ pub fn render_sftp_browser_view(app: &mut AppState, ui: &mut egui::Ui) {
         app.theme.card_frame().show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(
-                    egui::RichText::new("Dual-Session SFTP File Transfer")
+                    egui::RichText::new("SFTP File Explorer")
                         .strong()
                         .size(15.0)
-                        .color(app.theme.accent_color()),
+                        .color(app.theme.text_primary_color()),
                 );
 
                 if let Some((ref status_msg, is_error, _)) = app.sftp.transfer_status {
-                    let col = if is_error { app.theme.danger_color() } else { app.theme.accent_color() };
-                    ui.label(egui::RichText::new(format!("| {}", status_msg)).small().strong().color(col));
+                    let col = if is_error {
+                        app.theme.danger_color()
+                    } else {
+                        app.theme.accent_color()
+                    };
+                    egui::Frame::none()
+                        .fill(with_alpha(col, 24))
+                        .stroke(egui::Stroke::new(1.0_f32, with_alpha(col, 90)))
+                        .rounding(99.0)
+                        .inner_margin(egui::Margin::symmetric(8.0, 2.0))
+                        .show(ui, |ui| {
+                            ui.label(egui::RichText::new(status_msg).small().strong().color(col));
+                        });
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -31,18 +43,20 @@ pub fn render_sftp_browser_view(app: &mut AppState, ui: &mut egui::Ui) {
                         "Transfers".to_string()
                     };
                     let xfer_dot = app.sftp.transfer_indicator(&app.theme);
-                    if crate::modern::toolbar_button_with_dot(ui, &app.theme, &badge, xfer_dot).on_hover_text("View active file transfers and status log").clicked() {
+                    if crate::modern::toolbar_button_with_dot(ui, &app.theme, &badge, xfer_dot)
+                        .on_hover_text("View active file transfers and status log")
+                        .clicked()
+                    {
                         app.sftp.show_transfer_history = !app.sftp.show_transfer_history;
                     }
                 });
             });
         });
 
-        ui.add_space(4.0);
+        ui.add_space(6.0);
 
-        // 3-Section Layout: Left Pane | Middle Transfer Bridge | Right Pane
         let avail_w = ui.available_width();
-        let middle_w = 120.0_f32;
+        let middle_w = 132.0_f32;
         let pane_w = ((avail_w - middle_w - 16.0) * 0.5).max(120.0);
         let avail_h = ui.available_height();
 
@@ -56,60 +70,113 @@ pub fn render_sftp_browser_view(app: &mut AppState, ui: &mut egui::Ui) {
                         let mut connect_profile = None;
 
                         ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new("Left:").strong());
+                            ui.spacing_mut().item_spacing.x = 5.0;
 
                             let is_local = app.sftp.left_pane.target == SftpTarget::Local;
                             let desc = match &app.sftp.left_pane.target {
-                                SftpTarget::Local => "Local Filesystem".to_string(),
+                                SftpTarget::Local => "Local".to_string(),
                                 SftpTarget::RemoteSsh(p) => format!("SSH: {}", p.name),
                             };
 
                             egui::ComboBox::from_id_source("sftp_left_combo")
-                                .width(135.0)
+                                .width(125.0)
                                 .selected_text(desc)
                                 .show_ui(ui, |ui| {
                                     if ui.selectable_label(is_local, "Local Filesystem").clicked() {
                                         app.sftp.left_pane.set_target(SftpTarget::Local);
                                     }
                                     for p in &app.ssh_store.profiles {
-                                        let is_this = app.sftp.left_pane.target == SftpTarget::RemoteSsh(p.clone());
-                                        if ui.selectable_label(is_this, format!("SSH: {}", p.name)).clicked() {
-                                            app.sftp.left_pane.set_target(SftpTarget::RemoteSsh(p.clone()));
+                                        let is_this = app.sftp.left_pane.target
+                                            == SftpTarget::RemoteSsh(p.clone());
+                                        if ui
+                                            .selectable_label(is_this, format!("SSH: {}", p.name))
+                                            .clicked()
+                                        {
+                                            app.sftp
+                                                .left_pane
+                                                .set_target(SftpTarget::RemoteSsh(p.clone()));
                                         }
                                     }
                                 });
 
                             if let SftpTarget::RemoteSsh(ref p) = app.sftp.left_pane.target {
                                 let sock = SshStore::sockets_dir().join(format!("{}.sock", p.id));
-                                if !sock.exists() {
-                                    if crate::modern::toolbar_button(ui, &app.theme, "Connect").clicked() {
-                                        connect_profile = Some(p.clone());
-                                    }
+                                if !sock.exists()
+                                    && crate::modern::accent_button_small(ui, &app.theme, "Connect")
+                                        .clicked()
+                                {
+                                    connect_profile = Some(p.clone());
                                 }
                             }
 
-                            if crate::modern::toolbar_button(ui, &app.theme, "Up").on_hover_text("Go to parent directory").clicked() {
+                            if Button3D::new("")
+                                .small()
+                                .icon(ModernIcon::ArrowUp)
+                                .fill(app.theme.bg_panel_color())
+                                .border(with_alpha(app.theme.border_color(), 160))
+                                .text_color(app.theme.text_primary_color())
+                                .show(ui, &app.theme)
+                                .on_hover_text("Go to parent directory")
+                                .clicked()
+                            {
                                 app.sftp.left_pane.go_up();
                             }
-                            if crate::modern::toolbar_button(ui, &app.theme, "Home").on_hover_text("Go to home folder").clicked() {
+                            if Button3D::new("")
+                                .small()
+                                .icon(ModernIcon::Home)
+                                .fill(app.theme.bg_panel_color())
+                                .border(with_alpha(app.theme.border_color(), 160))
+                                .text_color(app.theme.text_primary_color())
+                                .show(ui, &app.theme)
+                                .on_hover_text("Go to home folder")
+                                .clicked()
+                            {
                                 app.sftp.left_pane.go_home();
                             }
-                            if crate::modern::toolbar_button(ui, &app.theme, "Reload").on_hover_text("Reload directory").clicked() {
+                            if Button3D::new("")
+                                .small()
+                                .icon(ModernIcon::Refresh)
+                                .fill(app.theme.bg_panel_color())
+                                .border(with_alpha(app.theme.border_color(), 160))
+                                .text_color(app.theme.text_primary_color())
+                                .show(ui, &app.theme)
+                                .on_hover_text("Reload directory")
+                                .clicked()
+                            {
                                 app.sftp.left_pane.refresh();
                             }
-                            if crate::modern::toolbar_button(ui, &app.theme, "+ Folder").on_hover_text("Create new directory").clicked() {
+                            if Button3D::new("Folder")
+                                .small()
+                                .icon(ModernIcon::Plus)
+                                .fill(app.theme.bg_panel_color())
+                                .border(with_alpha(app.theme.border_color(), 160))
+                                .text_color(app.theme.text_primary_color())
+                                .show(ui, &app.theme)
+                                .on_hover_text("Create new directory")
+                                .clicked()
+                            {
                                 app.sftp.left_pane.show_create_dir_modal = true;
                                 app.sftp.left_pane.new_dir_name = "new_folder".to_string();
                             }
 
                             if !app.sftp.left_pane.selected_items.is_empty() {
                                 let del_label = if app.sftp.left_pane.selected_items.len() > 1 {
-                                    format!("Delete ({})", app.sftp.left_pane.selected_items.len())
+                                    format!("({})", app.sftp.left_pane.selected_items.len())
                                 } else {
-                                    "Delete".to_string()
+                                    String::new()
                                 };
-                                if ui.small_button(egui::RichText::new(del_label).color(app.theme.danger_color())).on_hover_text("Delete selected item(s)").clicked() {
-                                    app.sftp.left_pane.items_to_delete = app.sftp.left_pane.selected_items.clone();
+                                if Button3D::new(del_label)
+                                    .small()
+                                    .icon(ModernIcon::Trash)
+                                    .fill(with_alpha(app.theme.danger_color(), 28))
+                                    .border(with_alpha(app.theme.danger_color(), 120))
+                                    .text_color(app.theme.danger_color())
+                                    .show(ui, &app.theme)
+                                    .on_hover_text("Delete selected item(s)")
+                                    .clicked()
+                                {
+                                    app.sftp.left_pane.items_to_delete =
+                                        app.sftp.left_pane.selected_items.clone();
                                     app.sftp.left_pane.show_delete_confirm_modal = true;
                                 }
                             }
@@ -117,10 +184,12 @@ pub fn render_sftp_browser_view(app: &mut AppState, ui: &mut egui::Ui) {
                             let path_w = ui.available_width().max(40.0);
                             let p_edit = ui.add(
                                 egui::TextEdit::singleline(&mut app.sftp.left_pane.current_path)
-                                    .desired_width(path_w)
+                                    .desired_width(path_w),
                             );
                             if p_edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                                app.sftp.left_pane.set_path(app.sftp.left_pane.current_path.clone());
+                                app.sftp
+                                    .left_pane
+                                    .set_path(app.sftp.left_pane.current_path.clone());
                             }
                         });
 
@@ -128,7 +197,7 @@ pub fn render_sftp_browser_view(app: &mut AppState, ui: &mut egui::Ui) {
                             app.open_ssh_auth_modal(p, "sftp_left".to_string(), ui.ctx().clone());
                         }
 
-                        ui.add_space(2.0);
+                        ui.add_space(4.0);
                         ui.separator();
 
                         let auth_req = app.sftp.left_pane.render_file_list(ui, &app.theme);
@@ -139,7 +208,7 @@ pub fn render_sftp_browser_view(app: &mut AppState, ui: &mut egui::Ui) {
                 },
             );
 
-            // MIDDLE TRANSFER BRIDGE (Context-aware labels: Upload / Download / VPS -> VPS)
+            // MIDDLE TRANSFER BRIDGE
             ui.allocate_ui_with_layout(
                 egui::vec2(middle_w, avail_h),
                 egui::Layout::top_down(egui::Align::Center),
@@ -147,27 +216,41 @@ pub fn render_sftp_browser_view(app: &mut AppState, ui: &mut egui::Ui) {
                     ui.add_space((avail_h * 0.22).max(12.0));
 
                     app.theme.card_frame().show(ui, |ui| {
-                        ui.set_width(middle_w - 24.0);
+                        ui.set_width(middle_w - 26.0);
                         ui.vertical_centered(|ui| {
-                            // Left -> Right Action
-                            let lr_title = match (&app.sftp.left_pane.target, &app.sftp.right_pane.target) {
+                            let lr_title = match (
+                                &app.sftp.left_pane.target,
+                                &app.sftp.right_pane.target,
+                            ) {
                                 (SftpTarget::Local, SftpTarget::RemoteSsh(_)) => "Upload",
                                 (SftpTarget::RemoteSsh(_), SftpTarget::Local) => "Download",
-                                (SftpTarget::RemoteSsh(_), SftpTarget::RemoteSsh(_)) => "VPS -> VPS",
+                                (SftpTarget::RemoteSsh(_), SftpTarget::RemoteSsh(_)) => "VPS → VPS",
                                 _ => "Copy",
                             };
 
                             let l_count = app.sftp.left_pane.selected_items.len();
-                            let l_size: u64 = app.sftp.left_pane.entries
+                            let l_size: u64 = app
+                                .sftp
+                                .left_pane
+                                .entries
                                 .iter()
                                 .filter(|e| app.sftp.left_pane.selected_items.contains(&e.name))
                                 .map(|e| e.size)
                                 .sum();
 
-                            ui.label(egui::RichText::new(lr_title).strong().small().color(app.theme.accent_color()));
+                            ui.label(
+                                egui::RichText::new(lr_title)
+                                    .strong()
+                                    .small()
+                                    .color(app.theme.accent_color()),
+                            );
 
                             if l_count == 0 {
-                                ui.label(egui::RichText::new("0 selected").small().color(app.theme.text_muted_color()));
+                                ui.label(
+                                    egui::RichText::new("0 selected")
+                                        .small()
+                                        .color(app.theme.text_muted_color()),
+                                );
                             } else if l_count == 1 {
                                 let fname = &app.sftp.left_pane.selected_items[0];
                                 let disp_name = if fname.len() > 13 {
@@ -175,35 +258,52 @@ pub fn render_sftp_browser_view(app: &mut AppState, ui: &mut egui::Ui) {
                                 } else {
                                     fname.clone()
                                 };
-                                ui.label(egui::RichText::new(disp_name).small().strong().color(app.theme.text_primary_color()));
-                                ui.label(egui::RichText::new(PaneBrowser::format_size(l_size)).small().color(app.theme.text_muted_color()));
+                                ui.label(
+                                    egui::RichText::new(disp_name)
+                                        .small()
+                                        .strong()
+                                        .color(app.theme.text_primary_color()),
+                                );
+                                ui.label(
+                                    egui::RichText::new(PaneBrowser::format_size(l_size))
+                                        .small()
+                                        .color(app.theme.text_muted_color()),
+                                );
                             } else {
-                                ui.label(egui::RichText::new(format!("Multiple ({})", l_count)).small().strong().color(app.theme.text_primary_color()));
-                                ui.label(egui::RichText::new(PaneBrowser::format_size(l_size)).small().color(app.theme.text_muted_color()));
+                                ui.label(
+                                    egui::RichText::new(format!("{} items", l_count))
+                                        .small()
+                                        .strong()
+                                        .color(app.theme.text_primary_color()),
+                                );
+                                ui.label(
+                                    egui::RichText::new(PaneBrowser::format_size(l_size))
+                                        .small()
+                                        .color(app.theme.text_muted_color()),
+                                );
                             }
 
-                            ui.add_space(4.0);
+                            ui.add_space(6.0);
 
                             let up_active = l_count > 0;
-                            let (fill, edge, txt) = if up_active {
-                                let f = app.theme.accent_color();
-                                (
-                                    f,
-                                    crate::modern::darken(f, 55),
-                                    app.theme.on_accent_color(),
-                                )
-                            } else {
-                                (
-                                    crate::modern::lighten(app.theme.bg_card_color(), 8),
-                                    crate::modern::darken(app.theme.bg_card_color(), 40),
-                                    app.theme.text_muted_color(),
-                                )
-                            };
-                            let up_resp = crate::modern::Button3D::new("-->")
-                                .fill(fill)
-                                .edge(edge)
-                                .text_color(txt)
-                                .min_size(egui::vec2(72.0, 26.0))
+                            let up_resp = Button3D::new("")
+                                .icon(ModernIcon::ArrowRight)
+                                .fill(if up_active {
+                                    app.theme.accent_color()
+                                } else {
+                                    app.theme.bg_panel_color()
+                                })
+                                .border(if up_active {
+                                    crate::modern::lighten(app.theme.accent_color(), 20)
+                                } else {
+                                    with_alpha(app.theme.border_color(), 120)
+                                })
+                                .text_color(if up_active {
+                                    app.theme.on_accent_color()
+                                } else {
+                                    app.theme.text_muted_color()
+                                })
+                                .min_size(egui::vec2(78.0, 28.0))
                                 .show(ui, &app.theme)
                                 .on_hover_text("Transfer selected files from Left to Right");
 
@@ -211,29 +311,43 @@ pub fn render_sftp_browser_view(app: &mut AppState, ui: &mut egui::Ui) {
                                 app.sftp.upload_selected();
                             }
 
-                            ui.add_space(14.0);
+                            ui.add_space(12.0);
                             ui.separator();
-                            ui.add_space(14.0);
+                            ui.add_space(12.0);
 
-                            // Right -> Left Action
-                            let rl_title = match (&app.sftp.right_pane.target, &app.sftp.left_pane.target) {
+                            let rl_title = match (
+                                &app.sftp.right_pane.target,
+                                &app.sftp.left_pane.target,
+                            ) {
                                 (SftpTarget::RemoteSsh(_), SftpTarget::Local) => "Download",
                                 (SftpTarget::Local, SftpTarget::RemoteSsh(_)) => "Upload",
-                                (SftpTarget::RemoteSsh(_), SftpTarget::RemoteSsh(_)) => "VPS -> VPS",
+                                (SftpTarget::RemoteSsh(_), SftpTarget::RemoteSsh(_)) => "VPS → VPS",
                                 _ => "Copy",
                             };
 
                             let r_count = app.sftp.right_pane.selected_items.len();
-                            let r_size: u64 = app.sftp.right_pane.entries
+                            let r_size: u64 = app
+                                .sftp
+                                .right_pane
+                                .entries
                                 .iter()
                                 .filter(|e| app.sftp.right_pane.selected_items.contains(&e.name))
                                 .map(|e| e.size)
                                 .sum();
 
-                            ui.label(egui::RichText::new(rl_title).strong().small().color(app.theme.accent_color()));
+                            ui.label(
+                                egui::RichText::new(rl_title)
+                                    .strong()
+                                    .small()
+                                    .color(app.theme.accent_color()),
+                            );
 
                             if r_count == 0 {
-                                ui.label(egui::RichText::new("0 selected").small().color(app.theme.text_muted_color()));
+                                ui.label(
+                                    egui::RichText::new("0 selected")
+                                        .small()
+                                        .color(app.theme.text_muted_color()),
+                                );
                             } else if r_count == 1 {
                                 let fname = &app.sftp.right_pane.selected_items[0];
                                 let disp_name = if fname.len() > 13 {
@@ -241,35 +355,52 @@ pub fn render_sftp_browser_view(app: &mut AppState, ui: &mut egui::Ui) {
                                 } else {
                                     fname.clone()
                                 };
-                                ui.label(egui::RichText::new(disp_name).small().strong().color(app.theme.text_primary_color()));
-                                ui.label(egui::RichText::new(PaneBrowser::format_size(r_size)).small().color(app.theme.text_muted_color()));
+                                ui.label(
+                                    egui::RichText::new(disp_name)
+                                        .small()
+                                        .strong()
+                                        .color(app.theme.text_primary_color()),
+                                );
+                                ui.label(
+                                    egui::RichText::new(PaneBrowser::format_size(r_size))
+                                        .small()
+                                        .color(app.theme.text_muted_color()),
+                                );
                             } else {
-                                ui.label(egui::RichText::new(format!("Multiple ({})", r_count)).small().strong().color(app.theme.text_primary_color()));
-                                ui.label(egui::RichText::new(PaneBrowser::format_size(r_size)).small().color(app.theme.text_muted_color()));
+                                ui.label(
+                                    egui::RichText::new(format!("{} items", r_count))
+                                        .small()
+                                        .strong()
+                                        .color(app.theme.text_primary_color()),
+                                );
+                                ui.label(
+                                    egui::RichText::new(PaneBrowser::format_size(r_size))
+                                        .small()
+                                        .color(app.theme.text_muted_color()),
+                                );
                             }
 
-                            ui.add_space(4.0);
+                            ui.add_space(6.0);
 
                             let dl_active = r_count > 0;
-                            let (fill, edge, txt) = if dl_active {
-                                let f = app.theme.accent_color();
-                                (
-                                    f,
-                                    crate::modern::darken(f, 55),
-                                    app.theme.on_accent_color(),
-                                )
-                            } else {
-                                (
-                                    crate::modern::lighten(app.theme.bg_card_color(), 8),
-                                    crate::modern::darken(app.theme.bg_card_color(), 40),
-                                    app.theme.text_muted_color(),
-                                )
-                            };
-                            let dl_resp = crate::modern::Button3D::new("<--")
-                                .fill(fill)
-                                .edge(edge)
-                                .text_color(txt)
-                                .min_size(egui::vec2(72.0, 26.0))
+                            let dl_resp = Button3D::new("")
+                                .icon(ModernIcon::ArrowLeft)
+                                .fill(if dl_active {
+                                    app.theme.accent_color()
+                                } else {
+                                    app.theme.bg_panel_color()
+                                })
+                                .border(if dl_active {
+                                    crate::modern::lighten(app.theme.accent_color(), 20)
+                                } else {
+                                    with_alpha(app.theme.border_color(), 120)
+                                })
+                                .text_color(if dl_active {
+                                    app.theme.on_accent_color()
+                                } else {
+                                    app.theme.text_muted_color()
+                                })
+                                .min_size(egui::vec2(78.0, 28.0))
                                 .show(ui, &app.theme)
                                 .on_hover_text("Transfer selected files from Right to Left");
 
@@ -290,60 +421,113 @@ pub fn render_sftp_browser_view(app: &mut AppState, ui: &mut egui::Ui) {
                         let mut connect_profile = None;
 
                         ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new("Right:").strong());
+                            ui.spacing_mut().item_spacing.x = 5.0;
 
                             let is_local = app.sftp.right_pane.target == SftpTarget::Local;
                             let desc = match &app.sftp.right_pane.target {
-                                SftpTarget::Local => "Local Filesystem".to_string(),
+                                SftpTarget::Local => "Local".to_string(),
                                 SftpTarget::RemoteSsh(p) => format!("SSH: {}", p.name),
                             };
 
                             egui::ComboBox::from_id_source("sftp_right_combo")
-                                .width(135.0)
+                                .width(125.0)
                                 .selected_text(desc)
                                 .show_ui(ui, |ui| {
                                     if ui.selectable_label(is_local, "Local Filesystem").clicked() {
                                         app.sftp.right_pane.set_target(SftpTarget::Local);
                                     }
                                     for p in &app.ssh_store.profiles {
-                                        let is_this = app.sftp.right_pane.target == SftpTarget::RemoteSsh(p.clone());
-                                        if ui.selectable_label(is_this, format!("SSH: {}", p.name)).clicked() {
-                                            app.sftp.right_pane.set_target(SftpTarget::RemoteSsh(p.clone()));
+                                        let is_this = app.sftp.right_pane.target
+                                            == SftpTarget::RemoteSsh(p.clone());
+                                        if ui
+                                            .selectable_label(is_this, format!("SSH: {}", p.name))
+                                            .clicked()
+                                        {
+                                            app.sftp
+                                                .right_pane
+                                                .set_target(SftpTarget::RemoteSsh(p.clone()));
                                         }
                                     }
                                 });
 
                             if let SftpTarget::RemoteSsh(ref p) = app.sftp.right_pane.target {
                                 let sock = SshStore::sockets_dir().join(format!("{}.sock", p.id));
-                                if !sock.exists() {
-                                    if crate::modern::toolbar_button(ui, &app.theme, "Connect").clicked() {
-                                        connect_profile = Some(p.clone());
-                                    }
+                                if !sock.exists()
+                                    && crate::modern::accent_button_small(ui, &app.theme, "Connect")
+                                        .clicked()
+                                {
+                                    connect_profile = Some(p.clone());
                                 }
                             }
 
-                            if crate::modern::toolbar_button(ui, &app.theme, "Up").on_hover_text("Go to parent directory").clicked() {
+                            if Button3D::new("")
+                                .small()
+                                .icon(ModernIcon::ArrowUp)
+                                .fill(app.theme.bg_panel_color())
+                                .border(with_alpha(app.theme.border_color(), 160))
+                                .text_color(app.theme.text_primary_color())
+                                .show(ui, &app.theme)
+                                .on_hover_text("Go to parent directory")
+                                .clicked()
+                            {
                                 app.sftp.right_pane.go_up();
                             }
-                            if crate::modern::toolbar_button(ui, &app.theme, "Home").on_hover_text("Go to home folder").clicked() {
+                            if Button3D::new("")
+                                .small()
+                                .icon(ModernIcon::Home)
+                                .fill(app.theme.bg_panel_color())
+                                .border(with_alpha(app.theme.border_color(), 160))
+                                .text_color(app.theme.text_primary_color())
+                                .show(ui, &app.theme)
+                                .on_hover_text("Go to home folder")
+                                .clicked()
+                            {
                                 app.sftp.right_pane.go_home();
                             }
-                            if crate::modern::toolbar_button(ui, &app.theme, "Reload").on_hover_text("Reload directory").clicked() {
+                            if Button3D::new("")
+                                .small()
+                                .icon(ModernIcon::Refresh)
+                                .fill(app.theme.bg_panel_color())
+                                .border(with_alpha(app.theme.border_color(), 160))
+                                .text_color(app.theme.text_primary_color())
+                                .show(ui, &app.theme)
+                                .on_hover_text("Reload directory")
+                                .clicked()
+                            {
                                 app.sftp.right_pane.refresh();
                             }
-                            if crate::modern::toolbar_button(ui, &app.theme, "+ Folder").on_hover_text("Create new directory").clicked() {
+                            if Button3D::new("Folder")
+                                .small()
+                                .icon(ModernIcon::Plus)
+                                .fill(app.theme.bg_panel_color())
+                                .border(with_alpha(app.theme.border_color(), 160))
+                                .text_color(app.theme.text_primary_color())
+                                .show(ui, &app.theme)
+                                .on_hover_text("Create new directory")
+                                .clicked()
+                            {
                                 app.sftp.right_pane.show_create_dir_modal = true;
                                 app.sftp.right_pane.new_dir_name = "new_folder".to_string();
                             }
 
                             if !app.sftp.right_pane.selected_items.is_empty() {
                                 let del_label = if app.sftp.right_pane.selected_items.len() > 1 {
-                                    format!("Delete ({})", app.sftp.right_pane.selected_items.len())
+                                    format!("({})", app.sftp.right_pane.selected_items.len())
                                 } else {
-                                    "Delete".to_string()
+                                    String::new()
                                 };
-                                if ui.small_button(egui::RichText::new(del_label).color(app.theme.danger_color())).on_hover_text("Delete selected item(s)").clicked() {
-                                    app.sftp.right_pane.items_to_delete = app.sftp.right_pane.selected_items.clone();
+                                if Button3D::new(del_label)
+                                    .small()
+                                    .icon(ModernIcon::Trash)
+                                    .fill(with_alpha(app.theme.danger_color(), 28))
+                                    .border(with_alpha(app.theme.danger_color(), 120))
+                                    .text_color(app.theme.danger_color())
+                                    .show(ui, &app.theme)
+                                    .on_hover_text("Delete selected item(s)")
+                                    .clicked()
+                                {
+                                    app.sftp.right_pane.items_to_delete =
+                                        app.sftp.right_pane.selected_items.clone();
                                     app.sftp.right_pane.show_delete_confirm_modal = true;
                                 }
                             }
@@ -351,10 +535,12 @@ pub fn render_sftp_browser_view(app: &mut AppState, ui: &mut egui::Ui) {
                             let path_w = ui.available_width().max(40.0);
                             let p_edit = ui.add(
                                 egui::TextEdit::singleline(&mut app.sftp.right_pane.current_path)
-                                    .desired_width(path_w)
+                                    .desired_width(path_w),
                             );
                             if p_edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                                app.sftp.right_pane.set_path(app.sftp.right_pane.current_path.clone());
+                                app.sftp
+                                    .right_pane
+                                    .set_path(app.sftp.right_pane.current_path.clone());
                             }
                         });
 
@@ -362,7 +548,7 @@ pub fn render_sftp_browser_view(app: &mut AppState, ui: &mut egui::Ui) {
                             app.open_ssh_auth_modal(p, "sftp_right".to_string(), ui.ctx().clone());
                         }
 
-                        ui.add_space(2.0);
+                        ui.add_space(4.0);
                         ui.separator();
 
                         let auth_req = app.sftp.right_pane.render_file_list(ui, &app.theme);

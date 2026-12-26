@@ -350,7 +350,7 @@ pub fn render_tile_tree(
             }
         }
         TileNode::Split { id, dir, ratio, first, second } => {
-            let divider_thick = 4.0_f32;
+            let divider_thick = 2.0_f32;
             let safe_ratio = if ratio.is_nan() || *ratio <= 0.0 || *ratio >= 1.0 { 0.5 } else { *ratio };
             match dir {
                 SplitDirection::Horizontal => {
@@ -477,41 +477,62 @@ pub fn render_single_pane(
     if rect.width() < 10.0 || rect.height() < 10.0 {
         return;
     }
+   let is_focused = *active_session_id == session.id;
+    let border_color = if is_focused {
+        crate::modern::with_alpha(theme.accent_color(), 210)
+    } else {
+        crate::modern::with_alpha(theme.border_color(), 140)
+    };
 
-    let is_focused = *active_session_id == session.id;
-    let border_color = if is_focused { theme.accent_color() } else { theme.border_color() };
-
-    let header_height = if show_header && rect.height() > 34.0 { 24.0_f32 } else { 0.0_f32 };
+    let header_height = if show_header && rect.height() > 36.0 { 26.0_f32 } else { 0.0_f32 };
     let body_rect = egui::Rect::from_min_max(
         egui::pos2(rect.min.x, (rect.min.y + header_height).min(rect.max.y)),
         rect.max,
     );
 
-    // Neon accent glow around the currently focused pane. Layers of
-    // expanding accent-tinted strokes make the border bleed outward
-    // without any post-processing.
     if is_focused {
-        // Tighter, softer glow so it reads as a highlight rather than a
-        // halo. Tab glow (in theme.rs) keeps its original spread.
         crate::modern::accent_glow(
             ui.painter(),
             rect,
             theme.accent_color(),
-            6.0,
-            0.65,
-            0.40,
+            8.0,
+            0.7,
+            0.45,
         );
     }
-    ui.painter().rect_stroke(rect, 6.0, egui::Stroke::new(1.2_f32, border_color));
+    ui.painter().rect_stroke(
+        rect,
+        8.0,
+        egui::Stroke::new(if is_focused { 1.4_f32 } else { 1.0_f32 }, border_color),
+    );
 
     if header_height > 0.0 {
         let header_rect = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), header_height));
-        let header_bg = if is_focused { theme.bg_card_color() } else { theme.bg_panel_color() };
-        ui.painter().rect_filled(header_rect, egui::Rounding { nw: 4.0, ne: 4.0, sw: 0.0, se: 0.0 }, header_bg);
+        let header_bg = if is_focused {
+            theme.bg_card_color()
+        } else {
+            theme.bg_panel_color()
+        };
+        ui.painter().rect_filled(
+            header_rect,
+            egui::Rounding { nw: 7.0, ne: 7.0, sw: 0.0, se: 0.0 },
+            header_bg,
+        );
+        ui.painter().line_segment(
+            [
+                egui::pos2(header_rect.left() + 1.0, header_rect.bottom()),
+                egui::pos2(header_rect.right() - 1.0, header_rect.bottom()),
+            ],
+            egui::Stroke::new(1.0_f32, crate::modern::with_alpha(theme.border_color(), 120)),
+        );
 
-        let drag_area_w = (header_rect.width() - 140.0).max(10.0);
+        let drag_area_w = (header_rect.width() - 150.0).max(10.0);
         let drag_area_rect = egui::Rect::from_min_size(header_rect.min, egui::vec2(drag_area_w, header_height));
-        let drag_resp = ui.interact(drag_area_rect, ui.id().with("pane_hdr_drag").with(session.id), egui::Sense::click_and_drag());
+        let drag_resp = ui.interact(
+            drag_area_rect,
+            ui.id().with("pane_hdr_drag").with(session.id),
+            egui::Sense::click_and_drag(),
+        );
 
         if drag_resp.clicked() {
             *active_session_id = session.id;
@@ -520,18 +541,26 @@ pub fn render_single_pane(
             actions.push(PaneAction::StartDrag(session.id));
         }
 
-        // Clip the header to its own rect. Without this, the
-        // right-to-left button row will spill out to the LEFT when the
-        // pane gets narrower than the buttons, painting buttons over
-        // whatever pane is on the other side.
         let prev_clip_hdr = ui.clip_rect();
         ui.set_clip_rect(header_rect.intersect(prev_clip_hdr));
         ui.allocate_ui_at_rect(header_rect, |ui| {
             ui.horizontal(|ui| {
-                ui.add_space(6.0);
-                ui.label(egui::RichText::new("::").weak().color(theme.text_muted_color()));
-                let title_color = if is_focused { theme.accent_color() } else { theme.text_muted_color() };
-                let max_title_chars = ((drag_area_w - 20.0) / 7.2).max(1.0) as usize;
+                ui.spacing_mut().item_spacing.x = 3.0;
+                ui.add_space(8.0);
+                let dot_col = if is_focused {
+                    theme.accent_color()
+                } else {
+                    theme.text_muted_color()
+                };
+                let (dot_r, _) = ui.allocate_exact_size(egui::vec2(8.0, 12.0), egui::Sense::hover());
+                ui.painter().circle_filled(dot_r.center(), 3.0, dot_col);
+
+                let title_color = if is_focused {
+                    theme.text_primary_color()
+                } else {
+                    theme.text_muted_color()
+                };
+                let max_title_chars = ((drag_area_w - 22.0) / 7.2).max(1.0) as usize;
                 let title_disp = if session.title.len() > max_title_chars {
                     format!("{}...", &session.title[..max_title_chars.saturating_sub(3)])
                 } else {
@@ -539,17 +568,13 @@ pub fn render_single_pane(
                 };
                 ui.label(egui::RichText::new(title_disp).strong().small().color(title_color));
 
-                if is_focused {
-                    ui.label(egui::RichText::new("*").small().color(theme.accent_color()));
-                }
-
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    // Close button — compact, danger fill.
-                    if crate::modern::Button3D::new("×")
+                    ui.add_space(4.0);
+                    if crate::modern::Button3D::new("")
                         .compact()
-                        .fill(theme.danger_color())
-                        .edge(crate::modern::darken(theme.danger_color(), 45))
-                        .text_color(egui::Color32::WHITE)
+                        .ghost()
+                        .icon(crate::modern::ModernIcon::Close)
+                        .text_color(theme.text_muted_color())
                         .show(ui, theme)
                         .on_hover_text("Close Pane (Ctrl+Shift+W)")
                         .clicked()
@@ -559,9 +584,8 @@ pub fn render_single_pane(
                     if rect.width() >= 130.0 {
                         if crate::modern::Button3D::new("Pop")
                             .compact()
-                            .fill(theme.bg_card_color())
-                            .edge(crate::modern::darken(theme.bg_card_color(), 40))
-                            .text_color(theme.text_primary_color())
+                            .ghost()
+                            .text_color(theme.text_muted_color())
                             .show(ui, theme)
                             .on_hover_text("Pop out to a separate tab")
                             .clicked()
@@ -570,12 +594,15 @@ pub fn render_single_pane(
                         }
                     }
                     if rect.width() >= 160.0 {
-                        let max_text = if is_maximized { "Restore" } else { "Max" };
-                        if crate::modern::Button3D::new(max_text)
+                        if crate::modern::Button3D::new("")
                             .compact()
-                            .fill(theme.bg_card_color())
-                            .edge(crate::modern::darken(theme.bg_card_color(), 40))
-                            .text_color(theme.text_primary_color())
+                            .ghost()
+                            .icon(if is_maximized {
+                                crate::modern::ModernIcon::Restore
+                            } else {
+                                crate::modern::ModernIcon::Maximize
+                            })
+                            .text_color(theme.text_muted_color())
                             .show(ui, theme)
                             .on_hover_text("Maximize / Restore Pane (Ctrl+Shift+M)")
                             .clicked()
@@ -584,22 +611,22 @@ pub fn render_single_pane(
                         }
                     }
                     if rect.width() >= 90.0 {
-                        if crate::modern::Button3D::new("Split V")
+                        if crate::modern::Button3D::new("")
                             .compact()
-                            .fill(theme.bg_card_color())
-                            .edge(crate::modern::darken(theme.bg_card_color(), 40))
-                            .text_color(theme.text_primary_color())
+                            .ghost()
+                            .icon(crate::modern::ModernIcon::SplitV)
+                            .text_color(theme.text_muted_color())
                             .show(ui, theme)
                             .on_hover_text("Split Down (Ctrl+Shift+E)")
                             .clicked()
                         {
                             actions.push(PaneAction::Split(session.id, SplitDirection::Vertical));
                         }
-                        if crate::modern::Button3D::new("Split H")
+                        if crate::modern::Button3D::new("")
                             .compact()
-                            .fill(theme.bg_card_color())
-                            .edge(crate::modern::darken(theme.bg_card_color(), 40))
-                            .text_color(theme.text_primary_color())
+                            .ghost()
+                            .icon(crate::modern::ModernIcon::SplitH)
+                            .text_color(theme.text_muted_color())
                             .show(ui, theme)
                             .on_hover_text("Split Right (Ctrl+Shift+D)")
                             .clicked()
@@ -612,7 +639,6 @@ pub fn render_single_pane(
         });
         ui.set_clip_rect(prev_clip_hdr);
     }
-
     if body_rect.width() >= 10.0 && body_rect.height() >= 10.0 {
         let mut pane_clicked = false;
 

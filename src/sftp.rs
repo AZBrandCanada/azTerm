@@ -1911,23 +1911,46 @@ impl PaneBrowser {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         for entry in &self.entries {
-                            let prefix = if entry.is_dir { "[DIR] " } else { "[FILE] " };
                             let is_selected = self.selected_items.contains(&entry.name);
 
                             ui.horizontal(|ui| {
-                                let (row_rect, mut row_resp) = ui.allocate_exact_size(egui::vec2(name_col_w, 19.0), egui::Sense::click_and_drag());
+                                let (row_rect, mut row_resp) = ui.allocate_exact_size(
+                                    egui::vec2(name_col_w, 22.0),
+                                    egui::Sense::click_and_drag(),
+                                );
                                 if ui.is_rect_visible(row_rect) {
                                     let bg = if is_selected {
-                                        theme.bg_card_color()
+                                        crate::modern::with_alpha(theme.accent_color(), 34)
                                     } else if row_resp.hovered() {
-                                        theme.bg_card_color().linear_multiply(0.4)
+                                        crate::modern::with_alpha(theme.bg_panel_color(), 180)
                                     } else {
                                         egui::Color32::TRANSPARENT
                                     };
 
                                     if bg != egui::Color32::TRANSPARENT {
-                                        ui.painter().rect_filled(row_rect, 2.0, bg);
+                                        ui.painter().rect_filled(row_rect, 5.0, bg);
                                     }
+
+                                    let icon_rect = egui::Rect::from_center_size(
+                                        egui::pos2(row_rect.min.x + 12.0, row_rect.center().y),
+                                        egui::vec2(14.0, 14.0),
+                                    );
+                                    let icon_kind = if entry.is_dir {
+                                        crate::modern::ModernIcon::Folder
+                                    } else {
+                                        crate::modern::ModernIcon::File
+                                    };
+                                    let icon_color = if entry.is_dir {
+                                        theme.accent_color()
+                                    } else {
+                                        theme.text_muted_color()
+                                    };
+                                    crate::modern::paint_icon(
+                                        ui.painter(),
+                                        icon_rect,
+                                        icon_kind,
+                                        icon_color,
+                                    );
 
                                     let text_color = if is_selected {
                                         theme.accent_color()
@@ -1938,9 +1961,9 @@ impl PaneBrowser {
                                     let display_text = fit_filename_to_width(
                                         ui.painter(),
                                         &entry.name,
-                                        prefix,
+                                        "",
                                         &font_id,
-                                        name_col_w - 8.0,
+                                        (name_col_w - 28.0).max(20.0),
                                     );
 
                                     let galley = ui.painter().layout_no_wrap(
@@ -1948,8 +1971,11 @@ impl PaneBrowser {
                                         font_id.clone(),
                                         text_color,
                                     );
-                                    let text_pos = egui::pos2(row_rect.min.x + 4.0, row_rect.center().y - galley.size().y / 2.0);
-                                    ui.painter().galley(text_pos, galley, egui::Color32::WHITE);
+                                    let text_pos = egui::pos2(
+                                        row_rect.min.x + 24.0,
+                                        row_rect.center().y - galley.size().y / 2.0,
+                                    );
+                                    ui.painter().galley(text_pos, galley, text_color);
                                 }
 
                                 row_resp = row_resp.on_hover_text(format!(
