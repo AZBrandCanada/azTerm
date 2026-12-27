@@ -484,25 +484,41 @@ pub fn render_single_pane(
         crate::modern::with_alpha(theme.border_color(), 140)
     };
 
+    let pane_rounding = 10.0_f32;
     let header_height = if show_header && rect.height() > 36.0 { 26.0_f32 } else { 0.0_f32 };
-    let body_rect = egui::Rect::from_min_max(
-        egui::pos2(rect.min.x, (rect.min.y + header_height).min(rect.max.y)),
-        rect.max,
-    );
+    let body_rect = if header_height > 0.0 {
+        egui::Rect::from_min_max(
+            egui::pos2(
+                rect.min.x + 8.0,
+                (rect.min.y + header_height + 4.0).min(rect.max.y),
+            ),
+            egui::pos2(
+                (rect.max.x - 8.0).max(rect.min.x + 8.0),
+                (rect.max.y - 6.0).max(rect.min.y + header_height + 4.0),
+            ),
+        )
+    } else if rect.width() > 24.0 && rect.height() > 20.0 {
+        rect.shrink2(egui::vec2(10.0, 8.0))
+    } else {
+        rect
+    };
+
+    ui.painter()
+        .rect_filled(rect, pane_rounding, theme.bg_main_color());
 
     if is_focused {
         crate::modern::accent_glow(
             ui.painter(),
             rect,
             theme.accent_color(),
-            8.0,
+            pane_rounding,
             0.7,
             0.45,
         );
     }
     ui.painter().rect_stroke(
         rect,
-        8.0,
+        pane_rounding,
         egui::Stroke::new(if is_focused { 1.4_f32 } else { 1.0_f32 }, border_color),
     );
 

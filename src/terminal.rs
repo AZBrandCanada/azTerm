@@ -1803,21 +1803,15 @@ impl TerminalSession {
             }
         }
 
-        // -- Scrollbar ------------------------------------------------------
+        // -- Scrollbar (slim pill) ------------------------------------------
         if show_scrollback_bar {
-            ui.painter().rect_filled(
-                sb_track,
-                3.0,
-                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 6),
-            );
-
             let sb_id = ui.id().with(self.id).with("term_sb");
             let sb_resp = ui.interact(sb_track, sb_id, egui::Sense::click_and_drag());
 
             let total_lines = (self.max_scroll + self.rows as usize).max(1) as f32;
             let visible_ratio = (self.rows as f32 / total_lines).clamp(0.04, 1.0);
             let max_thumb = sb_track.height().max(1.0);
-            let min_thumb = 18.0_f32.min(max_thumb);
+            let min_thumb = 20.0_f32.min(max_thumb);
             let thumb_height = (sb_track.height() * visible_ratio).clamp(min_thumb, max_thumb);
             let scroll_ratio = if self.max_scroll > 0 {
                 (self.scroll_offset as f32 / self.max_scroll as f32).clamp(0.0, 1.0)
@@ -1828,9 +1822,10 @@ impl TerminalSession {
                 - thumb_height
                 - scroll_ratio * (sb_track.height() - thumb_height);
 
+            let thumb_w = if sb_resp.hovered() || sb_resp.dragged() { 6.0 } else { 4.0 };
             let sb_thumb = egui::Rect::from_min_size(
-                egui::pos2(sb_track.left() + 1.0, thumb_y),
-                egui::vec2(sb_track.width() - 2.0, thumb_height),
+                egui::pos2(sb_track.right() - thumb_w - 1.0, thumb_y),
+                egui::vec2(thumb_w, thumb_height),
             );
 
             if sb_resp.clicked() || sb_resp.dragged() {
@@ -1846,17 +1841,16 @@ impl TerminalSession {
             let thumb_color = if sb_resp.dragged() {
                 theme.accent_color()
             } else if sb_resp.hovered() {
-                theme.accent_hover_color()
+                crate::modern::with_alpha(theme.accent_color(), 210)
             } else if self.scroll_offset > 0 {
-                theme.accent_color().linear_multiply(0.7)
+                crate::modern::with_alpha(theme.accent_color(), 160)
             } else {
-                egui::Color32::from_rgb(55, 65, 81)
+                crate::modern::with_alpha(theme.text_muted_color(), 80)
             };
-            ui.painter().rect_filled(sb_thumb, 3.0, thumb_color);
+            ui.painter().rect_filled(sb_thumb, thumb_w * 0.5, thumb_color);
         }
 
-        // -- Grid rendering -------------------------------------------------
-        ui.painter().rect_filled(grid_rect, 0.0, theme.bg_main_color());
+        // -- Grid rendering (pane background is painted rounded in tiling.rs) -
 
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let content = self.term.renderable_content();
@@ -1964,7 +1958,7 @@ impl TerminalSession {
             let overlay_rect = grid_rect;
             ui.painter().rect_filled(
                 overlay_rect,
-                0.0,
+                8.0,
                 egui::Color32::from_rgba_unmultiplied(
                     theme.bg_main[0],
                     theme.bg_main[1],

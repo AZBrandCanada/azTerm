@@ -8,11 +8,23 @@ use crate::{ActiveView, AppState};
 use eframe::egui;
 
 pub fn render_top_nav(app: &mut AppState, ctx: &egui::Context) {
+    let is_max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+    let win_r = if !app.settings.use_system_titlebar && !is_max {
+        12.0
+    } else {
+        0.0
+    };
     let border_col = with_alpha(app.theme.border_color(), 160);
     egui::TopBottomPanel::top("top_nav")
         .frame(
             egui::Frame::none()
                 .fill(app.theme.bg_panel_color())
+                .rounding(egui::Rounding {
+                    nw: win_r,
+                    ne: win_r,
+                    sw: 0.0,
+                    se: 0.0,
+                })
                 .inner_margin(egui::Margin::symmetric(12.0, 7.0)),
         )
         .show(ctx, |ui| {
@@ -626,11 +638,23 @@ pub fn render_tabs_bar(app: &mut AppState, ctx: &egui::Context) {
 pub fn render_status_bar(app: &mut AppState, ctx: &egui::Context) {
     app.sftp.poll_transfers(ctx);
 
+    let is_max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+    let win_r = if !app.settings.use_system_titlebar && !is_max {
+        12.0
+    } else {
+        0.0
+    };
     let border_col = with_alpha(app.theme.border_color(), 160);
     egui::TopBottomPanel::bottom("bottom_status_bar")
         .frame(
             egui::Frame::none()
                 .fill(app.theme.bg_panel_color())
+                .rounding(egui::Rounding {
+                    nw: 0.0,
+                    ne: 0.0,
+                    sw: win_r,
+                    se: win_r,
+                })
                 .inner_margin(egui::Margin::symmetric(12.0, 4.0)),
         )
         .show(ctx, |ui| {
@@ -759,6 +783,40 @@ pub fn render_status_bar(app: &mut AppState, ctx: &egui::Context) {
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if !app.settings.use_system_titlebar && !is_max {
+                        let (grip_rect, grip_resp) = ui.allocate_exact_size(
+                            egui::vec2(16.0, 16.0),
+                            egui::Sense::click_and_drag(),
+                        );
+                        let grip_hov = grip_resp.hovered();
+                        let grip_col = if grip_hov {
+                            app.theme.accent_color()
+                        } else {
+                            with_alpha(app.theme.text_muted_color(), 160)
+                        };
+                        for offset in [3.5_f32, 7.5, 11.5] {
+                            ui.painter().line_segment(
+                                [
+                                    egui::pos2(grip_rect.right() - offset, grip_rect.bottom() - 1.0),
+                                    egui::pos2(grip_rect.right() - 1.0, grip_rect.bottom() - offset),
+                                ],
+                                egui::Stroke::new(1.4_f32, grip_col),
+                            );
+                        }
+                        if grip_hov {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeSouthEast);
+                        }
+                        if grip_resp.drag_started_by(egui::PointerButton::Primary)
+                            || (grip_hov
+                                && ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary)))
+                        {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(
+                                egui::viewport::ResizeDirection::SouthEast,
+                            ));
+                        }
+                        ui.add_space(4.0);
+                    }
+
                     if let Some(session) =
                         app.sessions.iter().find(|s| s.id == app.active_session_id)
                     {

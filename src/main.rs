@@ -205,72 +205,92 @@ pub enum UpdateCheckResult {
     AlreadyUpToDate,
     CheckFailed,
 }
-
-fn handle_window_resize_borders(ctx: &egui::Context, is_maximized: bool) {
+fn handle_window_resize_borders(
+    ctx: &egui::Context,
+    is_maximized: bool,
+    accent: egui::Color32,
+) {
     if is_maximized {
         return;
     }
 
     let screen_rect = ctx.screen_rect();
-    let border_thickness = 5.0_f32;
+    let edge_thickness = 7.0_f32;
+    let corner_thickness = 16.0_f32;
 
     let pointer_pos = match ctx.input(|i| i.pointer.hover_pos()) {
         Some(pos) => pos,
         None => return,
     };
 
-    let on_top = pointer_pos.y >= screen_rect.min.y && pointer_pos.y <= screen_rect.min.y + border_thickness;
-    let on_bottom = pointer_pos.y <= screen_rect.max.y && pointer_pos.y >= screen_rect.max.y - border_thickness;
-    let on_left = pointer_pos.x >= screen_rect.min.x && pointer_pos.x <= screen_rect.min.x + border_thickness;
-    let on_right = pointer_pos.x <= screen_rect.max.x && pointer_pos.x >= screen_rect.max.x - border_thickness;
+    let near_top = pointer_pos.y >= screen_rect.min.y && pointer_pos.y <= screen_rect.min.y + edge_thickness;
+    let near_bottom = pointer_pos.y <= screen_rect.max.y && pointer_pos.y >= screen_rect.max.y - edge_thickness;
+    let near_left = pointer_pos.x >= screen_rect.min.x && pointer_pos.x <= screen_rect.min.x + edge_thickness;
+    let near_right = pointer_pos.x <= screen_rect.max.x && pointer_pos.x >= screen_rect.max.x - edge_thickness;
 
-    if !on_top && !on_bottom && !on_left && !on_right {
+    let corner_top = pointer_pos.y >= screen_rect.min.y && pointer_pos.y <= screen_rect.min.y + corner_thickness;
+    let corner_bottom = pointer_pos.y <= screen_rect.max.y && pointer_pos.y >= screen_rect.max.y - corner_thickness;
+    let corner_left = pointer_pos.x >= screen_rect.min.x && pointer_pos.x <= screen_rect.min.x + corner_thickness;
+    let corner_right = pointer_pos.x <= screen_rect.max.x && pointer_pos.x >= screen_rect.max.x - corner_thickness;
+
+    let (dir, cursor) = if corner_top && corner_left {
+        (egui::viewport::ResizeDirection::NorthWest, egui::CursorIcon::ResizeNorthWest)
+    } else if corner_top && corner_right {
+        (egui::viewport::ResizeDirection::NorthEast, egui::CursorIcon::ResizeNorthEast)
+    } else if corner_bottom && corner_left {
+        (egui::viewport::ResizeDirection::SouthWest, egui::CursorIcon::ResizeSouthWest)
+    } else if corner_bottom && corner_right {
+        (egui::viewport::ResizeDirection::SouthEast, egui::CursorIcon::ResizeSouthEast)
+    } else if near_top {
+        (egui::viewport::ResizeDirection::North, egui::CursorIcon::ResizeNorth)
+    } else if near_bottom {
+        (egui::viewport::ResizeDirection::South, egui::CursorIcon::ResizeSouth)
+    } else if near_left {
+        (egui::viewport::ResizeDirection::West, egui::CursorIcon::ResizeWest)
+    } else if near_right {
+        (egui::viewport::ResizeDirection::East, egui::CursorIcon::ResizeEast)
+    } else {
         return;
-    }
-
-    let (dir, cursor) = match (on_top, on_bottom, on_left, on_right) {
-        (true, false, true, false) => (
-            egui::viewport::ResizeDirection::NorthWest,
-            egui::CursorIcon::ResizeNorthWest,
-        ),
-        (true, false, false, true) => (
-            egui::viewport::ResizeDirection::NorthEast,
-            egui::CursorIcon::ResizeNorthEast,
-        ),
-        (false, true, true, false) => (
-            egui::viewport::ResizeDirection::SouthWest,
-            egui::CursorIcon::ResizeSouthWest,
-        ),
-        (false, true, false, true) => (
-            egui::viewport::ResizeDirection::SouthEast,
-            egui::CursorIcon::ResizeSouthEast,
-        ),
-        (true, false, false, false) => (
-            egui::viewport::ResizeDirection::North,
-            egui::CursorIcon::ResizeNorth,
-        ),
-        (false, true, false, false) => (
-            egui::viewport::ResizeDirection::South,
-            egui::CursorIcon::ResizeSouth,
-        ),
-        (false, false, true, false) => (
-            egui::viewport::ResizeDirection::West,
-            egui::CursorIcon::ResizeWest,
-        ),
-        (false, false, false, true) => (
-            egui::viewport::ResizeDirection::East,
-            egui::CursorIcon::ResizeEast,
-        ),
-        _ => return,
     };
 
     ctx.set_cursor_icon(cursor);
+
+    // Visual grab indicator on the hovered border/corner
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new("azterm_resize_hint"),
+    ));
+    let hint_stroke = egui::Stroke::new(2.5_f32, modern::with_alpha(accent, 190));
+    let r = screen_rect.shrink(1.0);
+    let arm = 22.0_f32;
+    use egui::viewport::ResizeDirection::*;
+    match dir {
+        North => { painter.line_segment([egui::pos2(r.left() + 14.0, r.top()), egui::pos2(r.right() - 14.0, r.top())], hint_stroke); }
+        South => { painter.line_segment([egui::pos2(r.left() + 14.0, r.bottom()), egui::pos2(r.right() - 14.0, r.bottom())], hint_stroke); }
+        West => { painter.line_segment([egui::pos2(r.left(), r.top() + 14.0), egui::pos2(r.left(), r.bottom() - 14.0)], hint_stroke); }
+        East => { painter.line_segment([egui::pos2(r.right(), r.top() + 14.0), egui::pos2(r.right(), r.bottom() - 14.0)], hint_stroke); }
+        NorthWest => {
+            painter.line_segment([r.left_top(), egui::pos2(r.left() + arm, r.top())], hint_stroke);
+            painter.line_segment([r.left_top(), egui::pos2(r.left(), r.top() + arm)], hint_stroke);
+        }
+        NorthEast => {
+            painter.line_segment([r.right_top(), egui::pos2(r.right() - arm, r.top())], hint_stroke);
+            painter.line_segment([r.right_top(), egui::pos2(r.right(), r.top() + arm)], hint_stroke);
+        }
+        SouthWest => {
+            painter.line_segment([r.left_bottom(), egui::pos2(r.left() + arm, r.bottom())], hint_stroke);
+            painter.line_segment([r.left_bottom(), egui::pos2(r.left(), r.bottom() - arm)], hint_stroke);
+        }
+        SouthEast => {
+            painter.line_segment([r.right_bottom(), egui::pos2(r.right() - arm, r.bottom())], hint_stroke);
+            painter.line_segment([r.right_bottom(), egui::pos2(r.right(), r.bottom() - arm)], hint_stroke);
+        }
+    }
 
     if ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary)) {
         ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(dir));
     }
 }
-
 fn collect_max_split_id(node: &TileNode, max: &mut usize) {
     match node {
         TileNode::Leaf(_) => {}
@@ -2138,13 +2158,17 @@ impl eframe::App for AppState {
     /// (its default), which is what shows through even on light themes
     /// at 0% opacity.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        let c = self.theme.bg_main_color();
-        [
-            c.r() as f32 / 255.0,
-            c.g() as f32 / 255.0,
-            c.b() as f32 / 255.0,
-            c.a() as f32 / 255.0,
-        ]
+        if !self.settings.use_system_titlebar {
+            [0.0, 0.0, 0.0, 0.0]
+        } else {
+            let c = self.theme.bg_main_color();
+            [
+                c.r() as f32 / 255.0,
+                c.g() as f32 / 255.0,
+                c.b() as f32 / 255.0,
+                c.a() as f32 / 255.0,
+            ]
+        }
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -2233,7 +2257,7 @@ impl eframe::App for AppState {
 
         if !self.settings.use_system_titlebar {
             let is_max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-            handle_window_resize_borders(ctx, is_max);
+            handle_window_resize_borders(ctx, is_max, self.theme.accent_color());
         }
 
         self.handle_zoom_shortcuts(ctx);
@@ -2313,8 +2337,14 @@ impl eframe::App for AppState {
         ui::navbar::render_tabs_bar(self, ctx);
         ui::navbar::render_status_bar(self, ctx);
 
+        let central_bg = if self.active_view == ActiveView::Terminal {
+            modern::mix_color(self.theme.bg_main_color(), self.theme.bg_panel_color(), 0.55)
+        } else {
+            self.theme.bg_main_color()
+        };
+
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(self.theme.bg_main_color()))
+            .frame(egui::Frame::none().fill(central_bg))
             .show(ctx, |ui| {
                 let content_rect = ui.max_rect();
 
@@ -2371,6 +2401,23 @@ impl eframe::App for AppState {
             .unwrap_or(&self.preview_fonts_loaded);
         if self.preview_fonts_wanted != *have {
             ctx.request_repaint();
+        }
+
+        if !self.settings.use_system_titlebar
+            && !ctx.input(|i| i.viewport().maximized.unwrap_or(false))
+        {
+            let border_painter = ctx.layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::new("azterm_outer_border"),
+            ));
+            border_painter.rect_stroke(
+                ctx.screen_rect().shrink(0.5),
+                egui::Rounding::same(12.0),
+                egui::Stroke::new(
+                    1.0_f32,
+                    modern::with_alpha(self.theme.border_color(), 190),
+                ),
+            );
         }
     }
 }

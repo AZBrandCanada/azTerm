@@ -17,7 +17,12 @@ pub fn render_terminal_workspace(app: &mut AppState, ctx: &egui::Context, ui: &m
         return;
     }
 
-    let total_area = ui.available_rect_before_wrap();
+    let raw_area = ui.available_rect_before_wrap();
+    let total_area = if raw_area.width() > 40.0 && raw_area.height() > 40.0 {
+        raw_area.shrink2(egui::vec2(8.0, 6.0))
+    } else {
+        raw_area
+    };
 
     let (term_area_rect, sftp_pane_rect) = if app.settings.show_sftp_split_view {
         let total_w = total_area.width();
