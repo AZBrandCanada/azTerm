@@ -349,25 +349,25 @@ pub fn render_top_nav(app: &mut AppState, ctx: &egui::Context) {
                     ui.separator();
                     ui.add_space(2.0);
 
-                    if Button3D::new("Split")
-                        .small()
-                        .ghost()
-                        .icon(ModernIcon::SplitH)
-                        .text_color(app.theme.text_muted_color())
-                        .show(ui, &app.theme)
-                        .on_hover_text("Split active pane side-by-side (Ctrl+Shift+D)")
-                        .clicked()
+                    if crate::modern::accent_icon_button_small(
+                        ui,
+                        &app.theme,
+                        ModernIcon::SplitH,
+                        "Split H",
+                    )
+                    .on_hover_text("Split active pane side-by-side (Ctrl+Shift+D)")
+                    .clicked()
                     {
                         app.split_active_pane(SplitDirection::Horizontal, ctx.clone());
                     }
-                    if Button3D::new("")
-                        .small()
-                        .ghost()
-                        .icon(ModernIcon::SplitV)
-                        .text_color(app.theme.text_muted_color())
-                        .show(ui, &app.theme)
-                        .on_hover_text("Split active pane top-and-bottom (Ctrl+Shift+E)")
-                        .clicked()
+                    if crate::modern::accent_icon_button_small(
+                        ui,
+                        &app.theme,
+                        ModernIcon::SplitV,
+                        "Split V",
+                    )
+                    .on_hover_text("Split active pane top-and-bottom (Ctrl+Shift+E)")
+                    .clicked()
                     {
                         app.split_active_pane(SplitDirection::Vertical, ctx.clone());
                     }
@@ -376,20 +376,20 @@ pub fn render_top_nav(app: &mut AppState, ctx: &egui::Context) {
                             let max_label = if ws.maximized_session.is_some() {
                                 "Restore"
                             } else {
-                                "Focus"
+                                "Max"
                             };
-                            if Button3D::new(max_label)
-                                .small()
-                                .ghost()
-                                .icon(if ws.maximized_session.is_some() {
+                            if crate::modern::accent_icon_button_small(
+                                ui,
+                                &app.theme,
+                                if ws.maximized_session.is_some() {
                                     ModernIcon::Restore
                                 } else {
                                     ModernIcon::Maximize
-                                })
-                                .text_color(app.theme.text_muted_color())
-                                .show(ui, &app.theme)
-                                .on_hover_text("Toggle maximize active pane (Ctrl+Shift+M)")
-                                .clicked()
+                                },
+                                max_label,
+                            )
+                            .on_hover_text("Toggle maximize active pane (Ctrl+Shift+M)")
+                            .clicked()
                             {
                                 if let Some(ws_mut) =
                                     app.workspaces.get_mut(app.active_workspace_idx)
@@ -410,11 +410,7 @@ pub fn render_top_nav(app: &mut AppState, ctx: &egui::Context) {
                         .get(app.active_workspace_idx)
                         .map_or(false, |w| !w.is_single_pane());
                     if current_is_multi {
-                        if Button3D::new("Untile")
-                            .small()
-                            .ghost()
-                            .text_color(app.theme.text_muted_color())
-                            .show(ui, &app.theme)
+                        if crate::modern::accent_button_small(ui, &app.theme, "Untile")
                             .on_hover_text("Detach tiled panes in this tab into separate tabs")
                             .clicked()
                         {
@@ -429,11 +425,7 @@ pub fn render_top_nav(app: &mut AppState, ctx: &egui::Context) {
                             || app.workspaces.iter().any(|w| w.is_single_pane()));
 
                     if can_tile_more {
-                        if Button3D::new("Tile All")
-                            .small()
-                            .ghost()
-                            .text_color(app.theme.text_muted_color())
-                            .show(ui, &app.theme)
+                        if crate::modern::accent_button_small(ui, &app.theme, "Tile All")
                             .on_hover_text(
                                 "Tile all open tabs into balanced grids (batches of 16 per tab)",
                             )

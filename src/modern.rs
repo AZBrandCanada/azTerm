@@ -816,8 +816,24 @@ pub fn accent_button_small(ui: &mut egui::Ui, theme: &ThemeConfig, text: &str) -
     let accent = theme.accent_color();
     Button3D::new(text)
         .small()
-        .fill(mix_color(theme.bg_card_color(), accent, 0.24))
-        .border(mix_color(theme.bg_card_color(), accent, 0.7))
-        .text_color(theme.text_primary_color())
+        .fill(accent)
+        .border(lighten(accent, 20))
+        .text_color(theme.on_accent_color())
+        .show(ui, theme)
+}
+
+pub fn accent_icon_button_small(
+    ui: &mut egui::Ui,
+    theme: &ThemeConfig,
+    icon: ModernIcon,
+    text: &str,
+) -> egui::Response {
+    let accent = theme.accent_color();
+    Button3D::new(text)
+        .small()
+        .icon(icon)
+        .fill(accent)
+        .border(lighten(accent, 20))
+        .text_color(theme.on_accent_color())
         .show(ui, theme)
 }

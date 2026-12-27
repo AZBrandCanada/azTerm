@@ -588,9 +588,10 @@ pub fn render_single_pane(
                     ui.add_space(4.0);
                     if crate::modern::Button3D::new("")
                         .compact()
-                        .ghost()
                         .icon(crate::modern::ModernIcon::Close)
-                        .text_color(theme.text_muted_color())
+                        .fill(theme.danger_color())
+                        .border(crate::modern::lighten(theme.danger_color(), 20))
+                        .text_color(egui::Color32::WHITE)
                         .show(ui, theme)
                         .on_hover_text("Close Pane (Ctrl+Shift+W)")
                         .clicked()
@@ -600,8 +601,9 @@ pub fn render_single_pane(
                     if rect.width() >= 130.0 {
                         if crate::modern::Button3D::new("Pop")
                             .compact()
-                            .ghost()
-                            .text_color(theme.text_muted_color())
+                            .fill(theme.bg_panel_color())
+                            .border(crate::modern::with_alpha(theme.border_color(), 180))
+                            .text_color(theme.text_primary_color())
                             .show(ui, theme)
                             .on_hover_text("Pop out to a separate tab")
                             .clicked()
@@ -610,15 +612,12 @@ pub fn render_single_pane(
                         }
                     }
                     if rect.width() >= 160.0 {
-                        if crate::modern::Button3D::new("")
+                        let max_text = if is_maximized { "Restore" } else { "Max" };
+                        if crate::modern::Button3D::new(max_text)
                             .compact()
-                            .ghost()
-                            .icon(if is_maximized {
-                                crate::modern::ModernIcon::Restore
-                            } else {
-                                crate::modern::ModernIcon::Maximize
-                            })
-                            .text_color(theme.text_muted_color())
+                            .fill(theme.bg_panel_color())
+                            .border(crate::modern::with_alpha(theme.border_color(), 180))
+                            .text_color(theme.text_primary_color())
                             .show(ui, theme)
                             .on_hover_text("Maximize / Restore Pane (Ctrl+Shift+M)")
                             .clicked()
@@ -627,22 +626,22 @@ pub fn render_single_pane(
                         }
                     }
                     if rect.width() >= 90.0 {
-                        if crate::modern::Button3D::new("")
+                        if crate::modern::Button3D::new("Split V")
                             .compact()
-                            .ghost()
-                            .icon(crate::modern::ModernIcon::SplitV)
-                            .text_color(theme.text_muted_color())
+                            .fill(theme.bg_panel_color())
+                            .border(crate::modern::with_alpha(theme.border_color(), 180))
+                            .text_color(theme.text_primary_color())
                             .show(ui, theme)
                             .on_hover_text("Split Down (Ctrl+Shift+E)")
                             .clicked()
                         {
                             actions.push(PaneAction::Split(session.id, SplitDirection::Vertical));
                         }
-                        if crate::modern::Button3D::new("")
+                        if crate::modern::Button3D::new("Split H")
                             .compact()
-                            .ghost()
-                            .icon(crate::modern::ModernIcon::SplitH)
-                            .text_color(theme.text_muted_color())
+                            .fill(theme.bg_panel_color())
+                            .border(crate::modern::with_alpha(theme.border_color(), 180))
+                            .text_color(theme.text_primary_color())
                             .show(ui, theme)
                             .on_hover_text("Split Right (Ctrl+Shift+D)")
                             .clicked()

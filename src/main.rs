@@ -1469,8 +1469,8 @@ impl AppState {
                     }
                 }
                 SplitDirection::Vertical => {
-                    if r.height() < 50.0 {
-                        self.set_toast("Pane is too short to split further (min 50px)");
+                    if r.height() < 84.0 {
+                        self.set_toast("Pane is too short to split further (min 84px)");
                         return;
                     }
                 }
