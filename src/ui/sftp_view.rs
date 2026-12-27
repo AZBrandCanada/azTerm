@@ -26,12 +26,20 @@ pub fn render_sftp_browser_view(app: &mut AppState, ui: &mut egui::Ui) {
                         app.theme.accent_color()
                     };
                     egui::Frame::none()
-                        .fill(with_alpha(col, 24))
-                        .stroke(egui::Stroke::new(1.0_f32, with_alpha(col, 90)))
+                        .fill(crate::modern::mix_color(app.theme.bg_card_color(), col, 0.22))
+                        .stroke(egui::Stroke::new(
+                            1.0_f32,
+                            crate::modern::mix_color(app.theme.bg_card_color(), col, 0.60),
+                        ))
                         .rounding(99.0)
                         .inner_margin(egui::Margin::symmetric(8.0, 2.0))
                         .show(ui, |ui| {
-                            ui.label(egui::RichText::new(status_msg).small().strong().color(col));
+                            ui.label(
+                                egui::RichText::new(status_msg)
+                                    .small()
+                                    .strong()
+                                    .color(app.theme.text_primary_color()),
+                            );
                         });
                 }
 
@@ -168,9 +176,21 @@ pub fn render_sftp_browser_view(app: &mut AppState, ui: &mut egui::Ui) {
                                 if Button3D::new(del_label)
                                     .small()
                                     .icon(ModernIcon::Trash)
-                                    .fill(with_alpha(app.theme.danger_color(), 28))
-                                    .border(with_alpha(app.theme.danger_color(), 120))
-                                    .text_color(app.theme.danger_color())
+                                    .fill(crate::modern::mix_color(
+                                        app.theme.bg_card_color(),
+                                        app.theme.danger_color(),
+                                        0.20,
+                                    ))
+                                    .border(crate::modern::mix_color(
+                                        app.theme.bg_card_color(),
+                                        app.theme.danger_color(),
+                                        0.60,
+                                    ))
+                                    .text_color(crate::modern::mix_color(
+                                        app.theme.text_primary_color(),
+                                        app.theme.danger_color(),
+                                        0.65,
+                                    ))
                                     .show(ui, &app.theme)
                                     .on_hover_text("Delete selected item(s)")
                                     .clicked()
@@ -519,9 +539,21 @@ pub fn render_sftp_browser_view(app: &mut AppState, ui: &mut egui::Ui) {
                                 if Button3D::new(del_label)
                                     .small()
                                     .icon(ModernIcon::Trash)
-                                    .fill(with_alpha(app.theme.danger_color(), 28))
-                                    .border(with_alpha(app.theme.danger_color(), 120))
-                                    .text_color(app.theme.danger_color())
+                                    .fill(crate::modern::mix_color(
+                                        app.theme.bg_card_color(),
+                                        app.theme.danger_color(),
+                                        0.20,
+                                    ))
+                                    .border(crate::modern::mix_color(
+                                        app.theme.bg_card_color(),
+                                        app.theme.danger_color(),
+                                        0.60,
+                                    ))
+                                    .text_color(crate::modern::mix_color(
+                                        app.theme.text_primary_color(),
+                                        app.theme.danger_color(),
+                                        0.65,
+                                    ))
                                     .show(ui, &app.theme)
                                     .on_hover_text("Delete selected item(s)")
                                     .clicked()

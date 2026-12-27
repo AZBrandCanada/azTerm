@@ -188,7 +188,7 @@ pub fn card_frame(&self) -> egui::Frame {
         v.override_text_color = Some(text);
         v.hyperlink_color = accent;
 
-        v.selection.bg_fill = with_alpha(accent, 90);
+        v.selection.bg_fill = accent;
         v.selection.stroke = egui::Stroke::new(1.0_f32, on_accent);
 
         let card_hovered = if light { darken(bg_card, 10) } else { lighten(bg_card, 16) };

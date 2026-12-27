@@ -130,7 +130,11 @@ pub fn render_ssh_view(app: &mut AppState, ctx: &egui::Context, ui: &mut egui::U
                             ui.painter().rect_filled(
                                 ico_rect,
                                 8.0,
-                                with_alpha(app.theme.accent_color(), 24),
+                                crate::modern::mix_color(
+                                    app.theme.bg_card_color(),
+                                    app.theme.accent_color(),
+                                    0.18,
+                                ),
                             );
                             ui.painter().rect_stroke(
                                 ico_rect,
@@ -171,17 +175,25 @@ pub fn render_ssh_view(app: &mut AppState, ctx: &egui::Context, ui: &mut egui::U
                                         SshAuthType::PastedKey { .. } => "Inline Key".to_string(),
                                     };
                                     egui::Frame::none()
-                                        .fill(with_alpha(app.theme.accent_color(), 24))
+                                        .fill(crate::modern::mix_color(
+                                            app.theme.bg_card_color(),
+                                            app.theme.accent_color(),
+                                            0.20,
+                                        ))
                                         .stroke(egui::Stroke::new(
                                             1.0_f32,
-                                            with_alpha(app.theme.accent_color(), 80),
+                                            crate::modern::mix_color(
+                                                app.theme.bg_card_color(),
+                                                app.theme.accent_color(),
+                                                0.55,
+                                            ),
                                         ))
                                         .rounding(99.0)
                                         .inner_margin(egui::Margin::symmetric(8.0, 1.5))
                                         .show(ui, |ui| {
                                             ui.label(
                                                 egui::RichText::new(&auth_badge)
-                                                    .color(app.theme.accent_color())
+                                                    .color(app.theme.text_primary_color())
                                                     .small(),
                                             );
                                         });
@@ -203,9 +215,21 @@ pub fn render_ssh_view(app: &mut AppState, ctx: &egui::Context, ui: &mut egui::U
                                     if Button3D::new("")
                                         .small()
                                         .icon(ModernIcon::Trash)
-                                        .fill(with_alpha(app.theme.danger_color(), 24))
-                                        .border(with_alpha(app.theme.danger_color(), 110))
-                                        .text_color(app.theme.danger_color())
+                                        .fill(crate::modern::mix_color(
+                                            app.theme.bg_card_color(),
+                                            app.theme.danger_color(),
+                                            0.20,
+                                        ))
+                                        .border(crate::modern::mix_color(
+                                            app.theme.bg_card_color(),
+                                            app.theme.danger_color(),
+                                            0.60,
+                                        ))
+                                        .text_color(crate::modern::mix_color(
+                                            app.theme.text_primary_color(),
+                                            app.theme.danger_color(),
+                                            0.65,
+                                        ))
                                         .show(ui, &app.theme)
                                         .on_hover_text("Delete profile")
                                         .clicked()
@@ -308,13 +332,26 @@ pub fn render_ssh_view(app: &mut AppState, ctx: &egui::Context, ui: &mut egui::U
                                             }
                                         };
                                         egui::Frame::none()
-                                            .fill(with_alpha(col, 24))
-                                            .stroke(egui::Stroke::new(1.0_f32, with_alpha(col, 80)))
+                                            .fill(crate::modern::mix_color(
+                                                app.theme.bg_card_color(),
+                                                col,
+                                                0.20,
+                                            ))
+                                            .stroke(egui::Stroke::new(
+                                                1.0_f32,
+                                                crate::modern::mix_color(
+                                                    app.theme.bg_card_color(),
+                                                    col,
+                                                    0.55,
+                                                ),
+                                            ))
                                             .rounding(99.0)
                                             .inner_margin(egui::Margin::symmetric(7.0, 1.0))
                                             .show(ui, |ui| {
                                                 ui.label(
-                                                    egui::RichText::new(badge).small().color(col),
+                                                    egui::RichText::new(badge)
+                                                        .small()
+                                                        .color(app.theme.text_primary_color()),
                                                 );
                                             });
                                     });

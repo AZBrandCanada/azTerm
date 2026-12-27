@@ -149,9 +149,9 @@ pub fn render_top_nav(app: &mut AppState, ctx: &egui::Context) {
                     let ssh_btn = Button3D::new("SSH")
                         .small()
                         .icon(ModernIcon::Server)
-                        .fill(with_alpha(accent, 32))
-                        .border(with_alpha(accent, 120))
-                        .text_color(accent)
+                        .fill(accent)
+                        .border(crate::modern::lighten(accent, 20))
+                        .text_color(app.theme.on_accent_color())
                         .show(ui, &app.theme)
                         .on_hover_text("Connect to a saved SSH profile");
 
@@ -700,12 +700,13 @@ pub fn render_status_bar(app: &mut AppState, ctx: &egui::Context) {
 
                 let drawer_open = app.settings.show_sftp_split_view;
                 let sftp_btn = if drawer_open {
+                    let accent = app.theme.accent_color();
                     Button3D::new("SFTP Drawer")
                         .compact()
                         .icon(ModernIcon::PanelRight)
-                        .fill(with_alpha(app.theme.accent_color(), 30))
-                        .border(with_alpha(app.theme.accent_color(), 120))
-                        .text_color(app.theme.accent_color())
+                        .fill(accent)
+                        .border(crate::modern::lighten(accent, 20))
+                        .text_color(app.theme.on_accent_color())
                 } else {
                     Button3D::new("SFTP Drawer")
                         .compact()
@@ -727,11 +728,12 @@ pub fn render_status_bar(app: &mut AppState, ctx: &egui::Context) {
                 if app.settings.check_updates {
                     if let Some(ref update_tag) = app.available_update {
                         ui.separator();
+                        let accent = app.theme.accent_color();
                         if Button3D::new(format!("Update {}", update_tag))
                             .compact()
-                            .fill(with_alpha(app.theme.accent_color(), 34))
-                            .border(with_alpha(app.theme.accent_color(), 130))
-                            .text_color(app.theme.accent_color())
+                            .fill(accent)
+                            .border(crate::modern::lighten(accent, 20))
+                            .text_color(app.theme.on_accent_color())
                             .show(ui, &app.theme)
                             .clicked()
                         {

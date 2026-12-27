@@ -1920,9 +1920,17 @@ impl PaneBrowser {
                                 );
                                 if ui.is_rect_visible(row_rect) {
                                     let bg = if is_selected {
-                                        crate::modern::with_alpha(theme.accent_color(), 34)
+                                        crate::modern::mix_color(
+                                            theme.bg_card_color(),
+                                            theme.accent_color(),
+                                            0.26,
+                                        )
                                     } else if row_resp.hovered() {
-                                        crate::modern::with_alpha(theme.bg_panel_color(), 180)
+                                        crate::modern::mix_color(
+                                            theme.bg_card_color(),
+                                            theme.bg_panel_color(),
+                                            0.5,
+                                        )
                                     } else {
                                         egui::Color32::TRANSPARENT
                                     };

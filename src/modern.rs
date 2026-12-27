@@ -694,19 +694,20 @@ pub fn button_accent(ui: &mut egui::Ui, theme: &ThemeConfig, text: &str) -> egui
 
 #[allow(dead_code)]
 pub fn button_outline(ui: &mut egui::Ui, theme: &ThemeConfig, text: &str) -> egui::Response {
+    let accent = theme.accent_color();
     Button3D::new(text)
-        .fill(with_alpha(theme.accent_color(), 26))
-        .border(with_alpha(theme.accent_color(), 140))
-        .text_color(theme.accent_color())
+        .fill(mix_color(theme.bg_card_color(), accent, 0.22))
+        .border(mix_color(theme.bg_card_color(), accent, 0.65))
+        .text_color(theme.text_primary_color())
         .show(ui, theme)
 }
 
 pub fn button_danger(ui: &mut egui::Ui, theme: &ThemeConfig, text: &str) -> egui::Response {
-    let fill = theme.danger_color();
+    let danger = theme.danger_color();
     Button3D::new(text)
-        .fill(with_alpha(fill, 34))
-        .border(with_alpha(fill, 150))
-        .text_color(fill)
+        .fill(mix_color(theme.bg_card_color(), danger, 0.22))
+        .border(mix_color(theme.bg_card_color(), danger, 0.65))
+        .text_color(mix_color(theme.text_primary_color(), danger, 0.65))
         .show(ui, theme)
 }
 
@@ -815,8 +816,8 @@ pub fn accent_button_small(ui: &mut egui::Ui, theme: &ThemeConfig, text: &str) -
     let accent = theme.accent_color();
     Button3D::new(text)
         .small()
-        .fill(with_alpha(accent, 28))
-        .border(with_alpha(accent, 110))
-        .text_color(accent)
+        .fill(mix_color(theme.bg_card_color(), accent, 0.24))
+        .border(mix_color(theme.bg_card_color(), accent, 0.7))
+        .text_color(theme.text_primary_color())
         .show(ui, theme)
 }
