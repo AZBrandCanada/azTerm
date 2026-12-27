@@ -475,6 +475,10 @@ pub fn render_single_pane(
     actions: &mut Vec<PaneAction>,
 ) {
     if rect.width() < 10.0 || rect.height() < 10.0 {
+        if *active_session_id == session.id {
+            ui.ctx()
+                .memory_mut(|m| m.surrender_focus(TerminalSession::widget_id(session.id)));
+        }
         return;
     }
    let is_focused = *active_session_id == session.id;
@@ -485,20 +489,22 @@ pub fn render_single_pane(
     };
 
     let pane_rounding = 10.0_f32;
-    let header_height = if show_header && rect.height() > 36.0 { 26.0_f32 } else { 0.0_f32 };
+    // Only show the header when there is enough room left for a >= 22px body.
+    let header_height = if show_header && rect.height() >= 48.0 { 26.0_f32 } else { 0.0_f32 };
     let body_rect = if header_height > 0.0 {
-        egui::Rect::from_min_max(
-            egui::pos2(
-                rect.min.x + 8.0,
-                (rect.min.y + header_height + 4.0).min(rect.max.y),
-            ),
-            egui::pos2(
-                (rect.max.x - 8.0).max(rect.min.x + 8.0),
-                (rect.max.y - 6.0).max(rect.min.y + header_height + 4.0),
-            ),
-        )
-    } else if rect.width() > 24.0 && rect.height() > 20.0 {
-        rect.shrink2(egui::vec2(10.0, 8.0))
+        if rect.height() >= 64.0 && rect.width() >= 36.0 {
+            egui::Rect::from_min_max(
+                egui::pos2(rect.min.x + 8.0, rect.min.y + header_height + 4.0),
+                egui::pos2((rect.max.x - 8.0).max(rect.min.x + 8.0), rect.max.y - 6.0),
+            )
+        } else {
+            egui::Rect::from_min_max(
+                egui::pos2(rect.min.x + 2.0, rect.min.y + header_height),
+                egui::pos2((rect.max.x - 2.0).max(rect.min.x + 2.0), rect.max.y),
+            )
+        }
+    } else if rect.width() >= 36.0 && rect.height() >= 28.0 {
+        rect.shrink2(egui::vec2(8.0, 6.0))
     } else {
         rect
     };
@@ -559,6 +565,7 @@ pub fn render_single_pane(
 
         let prev_clip_hdr = ui.clip_rect();
         ui.set_clip_rect(header_rect.intersect(prev_clip_hdr));
+        ui.push_id(("pane_hdr", session.id), |ui| {
         ui.allocate_ui_at_rect(header_rect, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
@@ -652,6 +659,7 @@ pub fn render_single_pane(
                 });
             });
         });
+        });
         ui.set_clip_rect(prev_clip_hdr);
     }
     if body_rect.width() >= 10.0 && body_rect.height() >= 10.0 {
@@ -698,5 +706,8 @@ pub fn render_single_pane(
             *active_session_id = session.id;
             ui.ctx().request_repaint();
         }
+    } else if is_focused {
+        ui.ctx()
+            .memory_mut(|m| m.surrender_focus(TerminalSession::widget_id(session.id)));
     }
 }

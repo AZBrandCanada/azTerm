@@ -67,8 +67,15 @@ pub fn render_terminal_workspace(app: &mut AppState, ctx: &egui::Context, ui: &m
     // Doing it once per switch (instead of every frame) avoids stealing
     // focus from TextEdits in the SFTP split view.
     if app.last_focused_session_id != Some(app.active_session_id) {
-        let widget_id = crate::terminal::TerminalSession::widget_id(app.active_session_id);
-        ctx.memory_mut(|m| m.request_focus(widget_id));
+        let can_focus = app
+            .last_pane_rects
+            .iter()
+            .find(|(id, _)| *id == app.active_session_id)
+            .map_or(false, |(_, r)| r.width() >= 10.0 && r.height() >= 10.0);
+        if can_focus {
+            let widget_id = crate::terminal::TerminalSession::widget_id(app.active_session_id);
+            ctx.memory_mut(|m| m.request_focus(widget_id));
+        }
         app.last_focused_session_id = Some(app.active_session_id);
     }
 

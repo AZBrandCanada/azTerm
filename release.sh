@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="1.7.0"
+VERSION="1.7.1"
 TAG="v${VERSION}"
 REPO="AZBrandCanada/azTerm"
 
