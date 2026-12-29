@@ -163,33 +163,125 @@ pub fn render_update_modal(app: &mut AppState, ctx: &egui::Context) {
     }
 }
 
+fn keygen_algo_from_idx(idx: usize) -> SshKeyAlgorithm {
+    match idx {
+        1 => SshKeyAlgorithm::Rsa4096,
+        2 => SshKeyAlgorithm::Ecdsa384,
+        3 => SshKeyAlgorithm::Ecdsa256,
+        _ => SshKeyAlgorithm::Ed25519,
+    }
+}
+
+fn strip_control_chars(s: &mut String) -> bool {
+    let before = s.len();
+    s.retain(|c| c != '\0' && c != '\n' && c != '\r');
+    s.len() != before
+}
+
+fn execute_keygen(app: &mut AppState, algo: SshKeyAlgorithm, overwrite: bool) {
+    let comment_opt = if app.keygen_comment.trim().is_empty() {
+        None
+    } else {
+        Some(app.keygen_comment.as_str())
+    };
+
+    match SshStore::generate_keypair_with_options(
+        &app.keygen_name,
+        algo,
+        &app.keygen_passphrase,
+        comment_opt,
+        overwrite,
+    ) {
+        Ok((priv_path, pub_key)) => {
+            app.generated_pub_key = pub_key;
+            app.keygen_status = format!("Key generated and saved to: {}", priv_path);
+
+            app.keygen_passphrase.clear();
+            app.keygen_confirm_passphrase.clear();
+            app.keygen_show_passphrase = false;
+
+            if app.keygen_assign_to_profile && app.show_profile_modal {
+                app.new_ssh_auth_choice = 1;
+                app.new_ssh_key_path = priv_path;
+                app.set_toast("Key generated and selected for this SSH profile");
+            }
+        }
+        Err(e) => {
+            app.keygen_status = format!("Error: {}", e);
+        }
+    }
+}
+
 pub fn render_keygen_modal(app: &mut AppState, ctx: &egui::Context) {
+    let algo = keygen_algo_from_idx(app.keygen_algo);
+    let mut should_close = false;
+
     egui::Window::new("Generate SSH Keypair")
         .collapsible(false)
         .resizable(true)
-        .default_width(540.0)
-        .max_height(520.0)
+        .default_width(560.0)
+        .max_height(640.0)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             ui.vertical(|ui| {
                 egui::ScrollArea::vertical()
-                    .max_height(400.0)
+                    .max_height(530.0)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.label("Key identifier name:");
-                        ui.text_edit_singleline(&mut app.keygen_name);
-                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            ui.label("Key identifier name:");
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.small_button("Random").on_hover_text("Generate a random key name").clicked() {
+                                    app.keygen_name = SshStore::generate_random_key_name();
+                                }
+                            });
+                        });
+                        ui.add(
+                            egui::TextEdit::singleline(&mut app.keygen_name)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("e.g. prod_server"),
+                        );
 
+                        let sanitized_name = SshStore::sanitize_key_name(&app.keygen_name);
+                        if sanitized_name != app.keygen_name {
+                            app.keygen_name = sanitized_name;
+                        }
+
+                        let preview_name = SshStore::preview_key_filename(&app.keygen_name, algo);
+                        let existing_key = SshStore::key_exists(&app.keygen_name, algo);
+
+                        if let Some(ref fname) = preview_name {
+                            ui.label(
+                                egui::RichText::new(format!("Will save as: ~/.config/azterm/keys/{}", fname))
+                                    .small()
+                                    .monospace()
+                                    .color(app.theme.text_muted_color()),
+                            );
+                        } else {
+                            ui.label(
+                                egui::RichText::new("Enter a valid name (letters, numbers, _, -).")
+                                    .small()
+                                    .color(app.theme.danger_color()),
+                            );
+                        }
+
+                        if let Some((ref existing_fname, _)) = existing_key {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Warning: '{}' already exists — generating will ask you to confirm replacing it.",
+                                    existing_fname
+                                ))
+                                .small()
+                                .color(app.theme.danger_color()),
+                            );
+                        }
+
+                        ui.add_space(8.0);
                         ui.label("Key Type / Algorithm:");
-                        let algo_label = match app.keygen_algo {
-                            1 => SshKeyAlgorithm::Rsa4096.display_name(),
-                            2 => SshKeyAlgorithm::Ecdsa384.display_name(),
-                            3 => SshKeyAlgorithm::Ecdsa256.display_name(),
-                            _ => SshKeyAlgorithm::Ed25519.display_name(),
-                        };
+                        let algo_label = algo.display_name();
 
                         egui::ComboBox::from_id_source("keygen_algo_combo")
-                            .width(360.0)
+                            .width(380.0)
                             .selected_text(algo_label)
                             .show_ui(ui, |ui| {
                                 ui.selectable_value(&mut app.keygen_algo, 0, SshKeyAlgorithm::Ed25519.display_name());
@@ -198,23 +290,121 @@ pub fn render_keygen_modal(app: &mut AppState, ctx: &egui::Context) {
                                 ui.selectable_value(&mut app.keygen_algo, 3, SshKeyAlgorithm::Ecdsa256.display_name());
                             });
 
+                        ui.add_space(8.0);
+                        ui.label("Key Comment (optional, shown in authorized_keys):");
+                        let default_comment_hint = preview_name
+                            .as_deref()
+                            .map(|_| format!("azterm-{}", app.keygen_name.trim_matches(|c| c == '_' || c == '-')))
+                            .unwrap_or_else(|| "azterm-key".to_string());
+                        ui.add(
+                            egui::TextEdit::singleline(&mut app.keygen_comment)
+                                .desired_width(f32::INFINITY)
+                                .hint_text(default_comment_hint),
+                        );
+                        strip_control_chars(&mut app.keygen_comment);
+
+                        ui.add_space(10.0);
+                        ui.separator();
+                        ui.add_space(8.0);
+
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("Passphrase (optional, recommended):").strong());
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.checkbox(&mut app.keygen_show_passphrase, "Show passphrase");
+                            });
+                        });
+                        ui.add(
+                            egui::TextEdit::singleline(&mut app.keygen_passphrase)
+                                .password(!app.keygen_show_passphrase)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("Leave blank for unencrypted key (less secure)"),
+                        );
+                        if strip_control_chars(&mut app.keygen_passphrase) {
+                            app.set_toast("Removed newline/control characters from passphrase");
+                        }
+
+                        ui.add_space(6.0);
+                        ui.label("Confirm Passphrase:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut app.keygen_confirm_passphrase)
+                                .password(!app.keygen_show_passphrase)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("Re-enter passphrase to verify"),
+                        );
+                        if strip_control_chars(&mut app.keygen_confirm_passphrase) {
+                            app.set_toast("Removed newline/control characters from confirmation");
+                        }
+
+                        ui.add_space(4.0);
+                        let has_pass = !app.keygen_passphrase.is_empty();
+                        let has_confirm = !app.keygen_confirm_passphrase.is_empty();
+                        let passphrases_match = app.keygen_passphrase == app.keygen_confirm_passphrase;
+
+                        if !has_pass && !has_confirm {
+                            ui.label(
+                                egui::RichText::new("No passphrase set — private key will be stored unencrypted on disk.")
+                                    .small()
+                                    .color(app.theme.text_muted_color()),
+                            );
+                        } else {
+                            let len = app.keygen_passphrase.chars().count();
+                            let (strength_txt, strength_col) = if len < 8 {
+                                ("Weak (recommend 12+ characters)", app.theme.danger_color())
+                            } else if len < 12 {
+                                ("Fair (12+ characters recommended)", app.theme.accent_color())
+                            } else {
+                                ("Strong passphrase length", app.theme.success_color())
+                            };
+                            ui.label(egui::RichText::new(strength_txt).small().color(strength_col));
+
+                            if app.keygen_passphrase != app.keygen_passphrase.trim() {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new("Note: Passphrase starts or ends with spaces.")
+                                            .small()
+                                            .color(app.theme.danger_color()),
+                                    );
+                                    if ui.small_button("Trim spaces").clicked() {
+                                        app.keygen_passphrase = app.keygen_passphrase.trim().to_string();
+                                        app.keygen_confirm_passphrase = app.keygen_confirm_passphrase.trim().to_string();
+                                    }
+                                });
+                            }
+
+                            if passphrases_match {
+                                ui.label(
+                                    egui::RichText::new("Passphrases match")
+                                        .small()
+                                        .color(app.theme.success_color()),
+                                );
+                            } else {
+                                ui.label(
+                                    egui::RichText::new("Passphrases do not match")
+                                        .small()
+                                        .color(app.theme.danger_color()),
+                                );
+                            }
+                        }
+
                         ui.add_space(10.0);
 
-                        if crate::modern::button_accent(ui, &app.theme, "Generate Keypair").clicked() {
-                            let algo = match app.keygen_algo {
-                                1 => SshKeyAlgorithm::Rsa4096,
-                                2 => SshKeyAlgorithm::Ecdsa384,
-                                3 => SshKeyAlgorithm::Ecdsa256,
-                                _ => SshKeyAlgorithm::Ed25519,
-                            };
-                            match SshStore::generate_keypair(&app.keygen_name, algo) {
-                                Ok((priv_path, pub_key)) => {
-                                    app.generated_pub_key = pub_key;
-                                    app.keygen_status = format!("Key generated and saved to: {}", priv_path);
-                                }
-                                Err(e) => {
-                                    app.keygen_status = format!("Error: {}", e);
-                                }
+                        let can_generate = preview_name.is_some()
+                            && passphrases_match
+                            && app.pending_keygen_overwrite.is_none();
+
+                        let gen_clicked = ui
+                            .add_enabled_ui(can_generate, |ui| {
+                                crate::modern::button_accent(ui, &app.theme, "Generate Keypair")
+                            })
+                            .inner
+                            .clicked();
+
+                        if gen_clicked {
+                            if let Some((existing_fname, existing_path)) = existing_key {
+                                app.pending_keygen_overwrite = Some((existing_fname, existing_path));
+                                app.keygen_overwrite_input.clear();
+                            } else {
+                                execute_keygen(app, algo, false);
                             }
                         }
 
@@ -244,11 +434,93 @@ pub fn render_keygen_modal(app: &mut AppState, ctx: &egui::Context) {
                 ui.separator();
                 ui.horizontal(|ui| {
                     if crate::modern::button(ui, &app.theme, "Close").clicked() {
-                        app.show_keygen_modal = false;
+                        should_close = true;
                     }
                 });
             });
         });
+
+    if let Some((file_name, priv_path)) = app.pending_keygen_overwrite.clone() {
+        let mut confirm = false;
+        let mut cancel = false;
+
+        egui::Window::new("Replace Existing Keypair?")
+            .collapsible(false)
+            .resizable(false)
+            .default_width(460.0)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("Keypair \"{}\" already exists.", file_name))
+                            .strong()
+                            .size(15.0)
+                            .color(app.theme.danger_color()),
+                    );
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(format!("Path: {}", priv_path.display()))
+                            .small()
+                            .monospace()
+                            .color(app.theme.text_muted_color()),
+                    );
+                    ui.add_space(8.0);
+                    ui.label(
+                        "Replacing it will permanently delete the existing private key and its .pub companion. \
+                         Any servers using the old key will stop accepting it.",
+                    );
+                    ui.add_space(12.0);
+                    ui.separator();
+                    ui.add_space(8.0);
+
+                    ui.label("Type \"delete\" to confirm replacing the existing key:");
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut app.keygen_overwrite_input)
+                            .hint_text("delete")
+                            .desired_width(200.0),
+                    );
+                    if ui.memory(|m| m.focused().is_none()) {
+                        resp.request_focus();
+                    }
+
+                    let armed = app.keygen_overwrite_input.trim().eq_ignore_ascii_case("delete");
+                    let enter = resp.lost_focus()
+                        && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                        && armed;
+
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| {
+                        let btn = crate::modern::Button3D::new("Delete & Replace Keypair")
+                            .fill(if armed {
+                                app.theme.danger_color()
+                            } else {
+                                crate::modern::darken(app.theme.danger_color(), 40)
+                            })
+                            .edge(crate::modern::darken(app.theme.danger_color(), 70))
+                            .text_color(egui::Color32::WHITE);
+                        if (btn.show(ui, &app.theme).clicked() && armed) || enter {
+                            confirm = true;
+                        }
+                        if crate::modern::button(ui, &app.theme, "Cancel").clicked() {
+                            cancel = true;
+                        }
+                    });
+                });
+            });
+
+        if confirm {
+            app.pending_keygen_overwrite = None;
+            app.keygen_overwrite_input.clear();
+            execute_keygen(app, algo, true);
+        } else if cancel {
+            app.pending_keygen_overwrite = None;
+            app.keygen_overwrite_input.clear();
+        }
+    }
+
+    if should_close {
+        app.close_keygen_modal();
+    }
 }
 
 pub fn render_profile_modal(app: &mut AppState, ctx: &egui::Context) {
@@ -318,7 +590,7 @@ pub fn render_profile_modal(app: &mut AppState, ctx: &egui::Context) {
                                             });
 
                                         if ui.small_button("+ Gen New").on_hover_text("Open SSH Key Generator modal").clicked() {
-                                            app.show_keygen_modal = true;
+                                            app.open_keygen_modal(true);
                                         }
                                     });
                                     ui.end_row();
@@ -329,7 +601,7 @@ pub fn render_profile_modal(app: &mut AppState, ctx: &egui::Context) {
                                     ui.text_edit_singleline(&mut app.new_ssh_key_path);
                                     if saved_keys.is_empty() {
                                         if ui.small_button("+ Generate Key").clicked() {
-                                            app.show_keygen_modal = true;
+                                            app.open_keygen_modal(true);
                                         }
                                     }
                                 });
@@ -371,7 +643,7 @@ pub fn render_profile_modal(app: &mut AppState, ctx: &egui::Context) {
                             SshStore::ensure_secure_permissions(&app.new_ssh_key_path);
                             SshAuthType::KeyFile(app.new_ssh_key_path.clone())
                         } else if app.new_ssh_auth_choice == 2 && !app.new_ssh_pasted_key.trim().is_empty() {
-                            let key_id = format!("{}_{}", app.new_ssh_host, port);
+                            let key_id = SshStore::sanitize_key_id(&format!("{}_{}", app.new_ssh_host, port));
                             match SshStore::save_pasted_key(&key_id, &app.new_ssh_pasted_key) {
                                 Ok(_) => SshAuthType::PastedKey { key_id },
                                 Err(e) => {

@@ -397,6 +397,13 @@ pub struct AppState {
     pub show_keygen_modal: bool,
     pub keygen_name: String,
     pub keygen_algo: usize,
+    pub keygen_passphrase: String,
+    pub keygen_confirm_passphrase: String,
+    pub keygen_show_passphrase: bool,
+    pub keygen_comment: String,
+    pub keygen_assign_to_profile: bool,
+    pub pending_keygen_overwrite: Option<(String, std::path::PathBuf)>,
+    pub keygen_overwrite_input: String,
     pub generated_pub_key: String,
     pub keygen_status: String,
 
@@ -446,6 +453,7 @@ fn modal_open_flag(app: &AppState) -> bool {
         || app.show_keygen_modal
         || app.ssh_auth_modal.is_some()
         || app.pending_key_delete.is_some()
+        || app.pending_keygen_overwrite.is_some()
         || app.show_backup_modal
         || app.sftp.has_open_modal()
 }
@@ -540,8 +548,15 @@ impl AppState {
             new_ssh_pasted_key: String::new(),
 
             show_keygen_modal: false,
-            keygen_name: "prod_server".to_string(),
+            keygen_name: SshStore::generate_random_key_name(),
             keygen_algo: 0,
+            keygen_passphrase: String::new(),
+            keygen_confirm_passphrase: String::new(),
+            keygen_show_passphrase: false,
+            keygen_comment: String::new(),
+            keygen_assign_to_profile: false,
+            pending_keygen_overwrite: None,
+            keygen_overwrite_input: String::new(),
             generated_pub_key: String::new(),
             keygen_status: String::new(),
 
@@ -2034,6 +2049,31 @@ impl AppState {
         self.show_profile_modal = true;
     }
 
+    pub fn open_keygen_modal(&mut self, assign_to_profile: bool) {
+        self.keygen_name = SshStore::generate_random_key_name();
+        self.keygen_algo = 0;
+        self.keygen_passphrase.clear();
+        self.keygen_confirm_passphrase.clear();
+        self.keygen_show_passphrase = false;
+        self.keygen_comment.clear();
+        self.keygen_assign_to_profile = assign_to_profile;
+        self.pending_keygen_overwrite = None;
+        self.keygen_overwrite_input.clear();
+        self.generated_pub_key.clear();
+        self.keygen_status.clear();
+        self.show_keygen_modal = true;
+    }
+
+    pub fn close_keygen_modal(&mut self) {
+        self.show_keygen_modal = false;
+        self.keygen_passphrase.clear();
+        self.keygen_confirm_passphrase.clear();
+        self.keygen_show_passphrase = false;
+        self.keygen_assign_to_profile = false;
+        self.pending_keygen_overwrite = None;
+        self.keygen_overwrite_input.clear();
+    }
+
     fn handle_zoom_shortcuts(&mut self, ctx: &egui::Context) {
         let is_ctrl = ctx.input(|i| i.modifiers.ctrl && !i.modifiers.alt);
         let mut zoom_delta = 0.0_f32;
@@ -2289,11 +2329,7 @@ impl eframe::App for AppState {
 
         self.sftp.render_transfer_history_window(ctx, &self.theme);
 
-        let modal_open = self.show_update_modal
-            || self.show_profile_modal
-            || self.show_keygen_modal
-            || self.ssh_auth_modal.is_some()
-            || self.sftp.has_open_modal();
+        let modal_open = modal_open_flag(self);
 
         if self.active_view == ActiveView::Terminal && !modal_open {
             self.handle_terminal_shortcuts(ctx);

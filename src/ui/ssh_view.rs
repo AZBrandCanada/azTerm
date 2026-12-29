@@ -105,7 +105,7 @@ pub fn render_ssh_view(app: &mut AppState, ctx: &egui::Context, ui: &mut egui::U
                     .show(ui, &app.theme)
                     .clicked()
                 {
-                    app.show_keygen_modal = true;
+                    app.open_keygen_modal(false);
                 }
             });
         });

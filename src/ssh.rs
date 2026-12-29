@@ -2,9 +2,11 @@
 use crate::db::Database;
 use portable_pty::CommandBuilder;
 use serde::{Deserialize, Serialize};
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum SshAuthType {
@@ -155,15 +157,38 @@ impl SshStore {
         PathBuf::from(home).join(".config/azterm")
     }
 
+    fn ensure_dir_secure(dir: &Path) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if dir.exists() {
+                if let Ok(meta) = fs::metadata(dir) {
+                    let mut perms = meta.permissions();
+                    let mode = perms.mode() & 0o777;
+                    if mode != 0o700 {
+                        perms.set_mode(0o700);
+                        let _ = fs::set_permissions(dir, perms);
+                    }
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = dir;
+        }
+    }
+
     pub fn keys_dir() -> PathBuf {
         let dir = Self::base_dir().join("keys");
         let _ = fs::create_dir_all(&dir);
+        Self::ensure_dir_secure(&dir);
         dir
     }
 
     pub fn sockets_dir() -> PathBuf {
         let dir = Self::base_dir().join("sockets");
         let _ = fs::create_dir_all(&dir);
+        Self::ensure_dir_secure(&dir);
         dir
     }
 
@@ -321,10 +346,127 @@ impl SshStore {
         list
     }
 
+    fn is_single_normal_filename(name: &str) -> bool {
+        if name.is_empty() || name == "." || name == ".." {
+            return false;
+        }
+        let mut comps = Path::new(name).components();
+        matches!(comps.next(), Some(Component::Normal(_))) && comps.next().is_none()
+    }
+
+    /// Real-time safe sanitization for key identifier names.
+    /// Converts spaces to `_` and strips path separators / special chars
+    /// while preserving trailing `_` while the user is actively typing.
+    pub fn sanitize_key_name(raw: &str) -> String {
+        let mut out = String::with_capacity(raw.len());
+        for c in raw.chars() {
+            if c == ' ' {
+                out.push('_');
+            } else if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                out.push(c);
+            }
+        }
+        while out.starts_with('-') {
+            out.remove(0);
+        }
+        out
+    }
+
+    /// Sanitize a pasted key's `key_id` without breaking existing host_port
+    /// characters (`.`, `:`, `-`, `_`) used by backwards-compatible profiles.
+    pub fn sanitize_key_id(raw: &str) -> String {
+        let mut out = String::with_capacity(raw.len());
+        for c in raw.chars() {
+            if c == '/' || c == '\\' || c == '\0' || c.is_control() {
+                out.push('_');
+            } else {
+                out.push(c);
+            }
+        }
+        while out.contains("..") {
+            out = out.replace("..", "_");
+        }
+        let trimmed = out.trim_matches(|c: char| c == '.' || c == '-' || c.is_whitespace());
+        if trimmed.is_empty() {
+            "pasted_key".to_string()
+        } else {
+            trimmed.to_string()
+        }
+    }
+
+    fn random_hex_6() -> String {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+        #[cfg(unix)]
+        {
+            use std::io::Read;
+            if let Ok(mut f) = fs::File::open("/dev/urandom") {
+                let mut buf = [0u8; 3];
+                if f.read_exact(&mut buf).is_ok() {
+                    return format!("{:02x}{:02x}{:02x}", buf[0], buf[1], buf[2]);
+                }
+            }
+        }
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        let pid = std::process::id() as u64;
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let mixed = nanos ^ pid.rotate_left(17) ^ seq.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        format!("{:06x}", mixed & 0x00FF_FFFF)
+    }
+
+    pub fn generate_random_key_name() -> String {
+        let dir = Self::keys_dir();
+        for _ in 0..8 {
+            let candidate = format!("key_{}", Self::random_hex_6());
+            let exists_any = [
+                SshKeyAlgorithm::Ed25519,
+                SshKeyAlgorithm::Rsa4096,
+                SshKeyAlgorithm::Ecdsa384,
+                SshKeyAlgorithm::Ecdsa256,
+            ]
+            .iter()
+            .any(|algo| dir.join(format!("{}_{}", algo.prefix(), candidate)).exists());
+            if !exists_any {
+                return candidate;
+            }
+        }
+        format!("key_{}", Self::random_hex_6())
+    }
+
+    pub fn preview_key_filename(name: &str, algo: SshKeyAlgorithm) -> Option<String> {
+        let clean = Self::sanitize_key_name(name)
+            .trim_matches(|c| c == '_' || c == '-')
+            .to_string();
+        if clean.is_empty() {
+            None
+        } else {
+            Some(format!("{}_{}", algo.prefix(), clean))
+        }
+    }
+
+    pub fn key_exists(name: &str, algo: SshKeyAlgorithm) -> Option<(String, PathBuf)> {
+        let file_name = Self::preview_key_filename(name, algo)?;
+        let dir = Self::keys_dir();
+        let priv_path = dir.join(&file_name);
+        let pub_path = dir.join(format!("{}.pub", file_name));
+        if priv_path.exists() || pub_path.exists() {
+            Some((file_name, priv_path))
+        } else {
+            None
+        }
+    }
+
     /// Delete a managed keypair from ~/.config/azterm/keys/.
     /// Deliberately does NOT touch ~/.ssh — the caller must use
     /// delete_system_key() for that, and only after typed confirmation.
     pub fn delete_key_files(file_name: &str) {
+        if !Self::is_single_normal_filename(file_name) {
+            return;
+        }
         let dir = Self::keys_dir();
         let priv_path = dir.join(file_name);
         let pub_path = dir.join(format!("{}.pub", file_name));
@@ -337,6 +479,9 @@ impl SshStore {
     /// the machine loses the key too. Callers must gate this behind
     /// an explicit typed confirmation.
     pub fn delete_system_key(file_name: &str) {
+        if !Self::is_single_normal_filename(file_name) {
+            return;
+        }
         let dir = Self::system_ssh_dir();
         let priv_path = dir.join(file_name);
         let pub_path = dir.join(format!("{}.pub", file_name));
@@ -423,7 +568,15 @@ impl SshStore {
 
     pub fn save_pasted_key(key_id: &str, content: &str) -> std::io::Result<PathBuf> {
         let dir = Self::keys_dir();
-        let key_file = dir.join(format!("{}.pem", key_id));
+        let safe_id = Self::sanitize_key_id(key_id);
+        let pem_name = format!("{}.pem", safe_id);
+        if !Self::is_single_normal_filename(&pem_name) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Invalid key identifier",
+            ));
+        }
+        let key_file = dir.join(pem_name);
 
         let normalized = Self::normalize_pasted_key(content);
 
@@ -437,32 +590,105 @@ impl SshStore {
 
         crate::dbg_log!(
             "save_pasted_key key_id={} raw_len={} normalized_len={} lines={}",
-            key_id,
+            safe_id,
             content.len(),
             normalized.len(),
             normalized.lines().count()
         );
 
-        fs::write(&key_file, &normalized)?;
-        Self::ensure_secure_permissions(&key_file.to_string_lossy());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            let mut f = OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&key_file)?;
+            f.write_all(normalized.as_bytes())?;
+            f.sync_all()?;
+
+            let meta = fs::metadata(&key_file)?;
+            let mut perms = meta.permissions();
+            if (perms.mode() & 0o777) != 0o600 {
+                perms.set_mode(0o600);
+                fs::set_permissions(&key_file, perms)?;
+            }
+        }
+
+        #[cfg(not(unix))]
+        {
+            let mut f = OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .open(&key_file)?;
+            f.write_all(normalized.as_bytes())?;
+            f.sync_all()?;
+        }
+
         Ok(key_file)
     }
 
+    /// Backwards-compatible wrapper (passphrase-less, default comment, no silent overwrite).
     pub fn generate_keypair(name: &str, algo: SshKeyAlgorithm) -> Result<(String, String), String> {
-        let clean_name = name.trim().replace(' ', "_");
+        Self::generate_keypair_with_options(name, algo, "", None, false)
+    }
+
+    pub fn generate_keypair_with_options(
+        name: &str,
+        algo: SshKeyAlgorithm,
+        passphrase: &str,
+        comment: Option<&str>,
+        overwrite: bool,
+    ) -> Result<(String, String), String> {
+        let clean_name = Self::sanitize_key_name(name)
+            .trim_matches(|c| c == '_' || c == '-')
+            .to_string();
         if clean_name.is_empty() {
             return Err("Key identifier name cannot be empty".to_string());
         }
 
+        if passphrase.contains('\0') || passphrase.contains('\n') || passphrase.contains('\r') {
+            return Err("Passphrase cannot contain newlines or null characters".to_string());
+        }
+
         let dir = Self::keys_dir();
         let key_file_name = format!("{}_{}", algo.prefix(), clean_name);
+        if !Self::is_single_normal_filename(&key_file_name) {
+            return Err("Invalid key identifier name".to_string());
+        }
+
         let key_path = dir.join(&key_file_name);
         let pub_path = dir.join(format!("{}.pub", key_file_name));
 
-        if key_path.exists() {
-            let _ = fs::remove_file(&key_path);
-            let _ = fs::remove_file(&pub_path);
+        if key_path.exists() || pub_path.exists() {
+            if !overwrite {
+                return Err(format!(
+                    "Key '{}' already exists. Confirm replacement to overwrite it.",
+                    key_file_name
+                ));
+            }
+            if key_path.exists() {
+                fs::remove_file(&key_path)
+                    .map_err(|e| format!("Failed to remove existing private key: {}", e))?;
+            }
+            if pub_path.exists() {
+                fs::remove_file(&pub_path)
+                    .map_err(|e| format!("Failed to remove existing public key: {}", e))?;
+            }
         }
+
+        let clean_comment = comment
+            .map(|c| {
+                c.chars()
+                    .filter(|ch| *ch != '\0' && *ch != '\n' && *ch != '\r')
+                    .collect::<String>()
+                    .trim()
+                    .to_string()
+            })
+            .filter(|c| !c.is_empty())
+            .unwrap_or_else(|| format!("azterm-{}", clean_name));
 
         let mut cmd = Command::new("ssh-keygen");
         match algo {
@@ -480,14 +706,20 @@ impl SshStore {
             }
         }
 
+        if !passphrase.is_empty() {
+            cmd.arg("-a").arg("32");
+        }
+
         cmd.arg("-f")
             .arg(&key_path)
             .arg("-N")
-            .arg("")
+            .arg(passphrase)
             .arg("-C")
-            .arg(format!("azterm-{}", clean_name));
+            .arg(&clean_comment);
 
-        let output = cmd.output().map_err(|e| format!("Failed to execute ssh-keygen: {}", e))?;
+        let output = cmd
+            .output()
+            .map_err(|e| format!("Failed to execute ssh-keygen: {}", e))?;
 
         if !output.status.success() {
             return Err(String::from_utf8_lossy(&output.stderr).to_string());
