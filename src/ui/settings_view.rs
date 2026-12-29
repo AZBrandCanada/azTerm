@@ -1268,38 +1268,45 @@ fn render_security_category(app: &mut AppState, ui: &mut egui::Ui, changed: &mut
     );
     ui.add_space(6.0);
 
-    if has_pw {
-        ui.horizontal(|ui| {
-            ui.label("Current Password:");
+    egui::Grid::new("sec_pw_grid")
+        .num_columns(2)
+        .spacing([12.0, 6.0])
+        .show(ui, |ui| {
+            if has_pw {
+                ui.label("Current Password:");
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut app.sec_current_pw)
+                            .password(!app.sec_show_pw)
+                            .desired_width(240.0),
+                    );
+                    ui.checkbox(&mut app.sec_show_pw, "Show");
+                });
+                ui.end_row();
+            }
+
+            ui.label("New Password:");
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut app.sec_new_pw)
+                        .password(!app.sec_show_pw)
+                        .desired_width(240.0)
+                        .hint_text("Minimum 6 characters"),
+                );
+                if !has_pw {
+                    ui.checkbox(&mut app.sec_show_pw, "Show");
+                }
+            });
+            ui.end_row();
+
+            ui.label("Confirm Password:");
             ui.add(
-                egui::TextEdit::singleline(&mut app.sec_current_pw)
+                egui::TextEdit::singleline(&mut app.sec_confirm_pw)
                     .password(!app.sec_show_pw)
                     .desired_width(240.0),
             );
-            ui.checkbox(&mut app.sec_show_pw, "Show");
+            ui.end_row();
         });
-        ui.add_space(4.0);
-    } else {
-        ui.checkbox(&mut app.sec_show_pw, "Show password");
-    }
-
-    ui.horizontal(|ui| {
-        ui.label("New Password:     ");
-        ui.add(
-            egui::TextEdit::singleline(&mut app.sec_new_pw)
-                .password(!app.sec_show_pw)
-                .desired_width(240.0)
-                .hint_text("Minimum 6 characters"),
-        );
-    });
-    ui.horizontal(|ui| {
-        ui.label("Confirm Password: ");
-        ui.add(
-            egui::TextEdit::singleline(&mut app.sec_confirm_pw)
-                .password(!app.sec_show_pw)
-                .desired_width(240.0),
-        );
-    });
 
     let pw_match = !app.sec_new_pw.is_empty() && app.sec_new_pw == app.sec_confirm_pw;
     let pw_len_ok = app.sec_new_pw.chars().count() >= 6;
@@ -1336,13 +1343,18 @@ fn render_security_category(app: &mut AppState, ui: &mut egui::Ui, changed: &mut
             "Enable App Lock"
         };
 
-        if ui
-            .add_enabled_ui(can_set, |ui| {
-                crate::modern::button_accent(ui, &app.theme, btn_label)
-            })
-            .inner
-            .clicked()
-        {
+        let set_btn = if can_set {
+            crate::modern::Button3D::new(btn_label)
+                .fill(app.theme.accent_color())
+                .edge(crate::modern::darken(app.theme.accent_color(), 55))
+                .text_color(app.theme.on_accent_color())
+        } else {
+            crate::modern::Button3D::new(btn_label)
+                .fill(app.theme.bg_card_color())
+                .border(crate::modern::with_alpha(app.theme.border_color(), 140))
+                .text_color(app.theme.text_muted_color())
+        };
+        if set_btn.show(ui, &app.theme).clicked() && can_set {
             if has_pw
                 && crate::security::verify_password(
                     &app.sec_current_pw,
@@ -1387,13 +1399,22 @@ fn render_security_category(app: &mut AppState, ui: &mut egui::Ui, changed: &mut
 
         if has_pw {
             let can_remove = !app.sec_current_pw.is_empty();
-            if ui
-                .add_enabled_ui(can_remove, |ui| {
-                    crate::modern::button_danger(ui, &app.theme, "Disable App Lock")
-                })
-                .inner
-                .clicked()
-            {
+            let rm_btn = if can_remove {
+                crate::modern::Button3D::new("Disable App Lock")
+                    .fill(app.theme.danger_color())
+                    .edge(crate::modern::darken(app.theme.danger_color(), 65))
+                    .text_color(egui::Color32::WHITE)
+            } else {
+                crate::modern::Button3D::new("Disable App Lock")
+                    .fill(app.theme.bg_card_color())
+                    .border(crate::modern::with_alpha(app.theme.danger_color(), 120))
+                    .text_color(crate::modern::mix_color(
+                        app.theme.text_muted_color(),
+                        app.theme.danger_color(),
+                        0.45,
+                    ))
+            };
+            if rm_btn.show(ui, &app.theme).clicked() && can_remove {
                 if crate::security::verify_password(
                     &app.sec_current_pw,
                     &app.settings.app_lock_salt_b64,
@@ -1479,39 +1500,64 @@ fn render_security_category(app: &mut AppState, ui: &mut egui::Ui, changed: &mut
     ui.add_space(10.0);
 
     // ---- Inactivity Timeout Slider (0 = Off, 10m .. 8h) ----
+    ui.label(
+        egui::RichText::new("Inactivity Auto-Lock Timeout")
+            .strong()
+            .color(app.theme.text_primary_color()),
+    );
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(
+                "Automatically locks AZTerm after inactivity (0 = Off, or 10 minutes up to 8 hours).",
+            )
+            .small()
+            .color(app.theme.text_muted_color()),
+        )
+        .wrap(),
+    );
+    ui.add_space(6.0);
+
     ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            ui.label(
-                egui::RichText::new("Inactivity Auto-Lock Timeout")
-                    .strong()
-                    .color(app.theme.text_primary_color()),
-            );
-            ui.label(
-                egui::RichText::new(
-                    "Automatically locks AZTerm after inactivity (0 = Off, or 10 minutes up to 8 hours).",
-                )
+        ui.spacing_mut().slider_width = 260.0;
+        let mut slider_val = app.settings.app_lock_timeout_minutes;
+        let resp = ui.add(
+            egui::Slider::new(&mut slider_val, 0..=480)
+                .step_by(10.0)
+                .show_value(false),
+        );
+        if resp.changed() {
+            app.settings.app_lock_timeout_minutes = ((slider_val + 5) / 10) * 10;
+            app.last_activity = std::time::Instant::now();
+            *changed = true;
+        }
+        ui.add_space(8.0);
+        ui.label(
+            egui::RichText::new(format_timeout_label(app.settings.app_lock_timeout_minutes))
+                .strong()
+                .color(app.theme.accent_color()),
+        );
+    });
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new("Presets:")
                 .small()
                 .color(app.theme.text_muted_color()),
-            );
-        });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(
-                egui::RichText::new(format_timeout_label(app.settings.app_lock_timeout_minutes))
-                    .strong()
-                    .color(app.theme.accent_color()),
-            );
-            let mut slider_val = app.settings.app_lock_timeout_minutes;
-            let resp = ui.add(
-                egui::Slider::new(&mut slider_val, 0..=480)
-                    .step_by(10.0)
-                    .show_value(false),
-            );
-            if resp.changed() {
-                app.settings.app_lock_timeout_minutes = (slider_val / 10) * 10;
+        );
+        for (label, mins) in [
+            ("Off", 0u32),
+            ("10m", 10),
+            ("30m", 30),
+            ("1h", 60),
+            ("4h", 240),
+            ("8h", 480),
+        ] {
+            if crate::modern::button_small(ui, &app.theme, label).clicked() {
+                app.settings.app_lock_timeout_minutes = mins;
                 app.last_activity = std::time::Instant::now();
                 *changed = true;
             }
-        });
+        }
     });
 
     ui.add_space(10.0);

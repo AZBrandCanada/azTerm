@@ -719,11 +719,13 @@ pub fn render_status_bar(app: &mut AppState, ctx: &egui::Context) {
 
                 if app.settings.has_app_password() {
                     ui.add_space(4.0);
+                    let accent = app.theme.accent_color();
                     if Button3D::new("Lock Now")
                         .compact()
-                        .ghost()
                         .icon(ModernIcon::Key)
-                        .text_color(app.theme.text_muted_color())
+                        .fill(accent)
+                        .border(crate::modern::lighten(accent, 20))
+                        .text_color(app.theme.on_accent_color())
                         .show(ui, &app.theme)
                         .on_hover_text("Lock AZTerm now (Ctrl+Shift+L)")
                         .clicked()

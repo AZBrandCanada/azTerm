@@ -392,12 +392,18 @@ pub fn render_keygen_modal(app: &mut AppState, ctx: &egui::Context) {
                             && passphrases_match
                             && app.pending_keygen_overwrite.is_none();
 
-                        let gen_clicked = ui
-                            .add_enabled_ui(can_generate, |ui| {
-                                crate::modern::button_accent(ui, &app.theme, "Generate Keypair")
-                            })
-                            .inner
-                            .clicked();
+                        let gen_btn = if can_generate {
+                            crate::modern::Button3D::new("Generate Keypair")
+                                .fill(app.theme.accent_color())
+                                .edge(crate::modern::darken(app.theme.accent_color(), 55))
+                                .text_color(app.theme.on_accent_color())
+                        } else {
+                            crate::modern::Button3D::new("Generate Keypair")
+                                .fill(app.theme.bg_panel_color())
+                                .border(crate::modern::with_alpha(app.theme.border_color(), 160))
+                                .text_color(app.theme.text_muted_color())
+                        };
+                        let gen_clicked = gen_btn.show(ui, &app.theme).clicked() && can_generate;
 
                         if gen_clicked {
                             if let Some((existing_fname, existing_path)) = existing_key {
@@ -1070,12 +1076,19 @@ pub fn render_lock_screen(app: &mut AppState, ctx: &egui::Context) {
                             let enter_pressed = can_try
                                 && resp.lost_focus()
                                 && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                            let btn_clicked = ui
-                                .add_enabled_ui(can_try && !app.unlock_password_input.is_empty(), |ui| {
-                                    crate::modern::button_accent(ui, &app.theme, "Unlock")
-                                })
-                                .inner
-                                .clicked();
+                            let can_unlock = can_try && !app.unlock_password_input.is_empty();
+                            let unlock_btn = if can_unlock {
+                                crate::modern::Button3D::new("Unlock")
+                                    .fill(app.theme.accent_color())
+                                    .edge(crate::modern::darken(app.theme.accent_color(), 55))
+                                    .text_color(app.theme.on_accent_color())
+                            } else {
+                                crate::modern::Button3D::new("Unlock")
+                                    .fill(app.theme.bg_panel_color())
+                                    .border(crate::modern::with_alpha(app.theme.border_color(), 160))
+                                    .text_color(app.theme.text_muted_color())
+                            };
+                            let btn_clicked = unlock_btn.show(ui, &app.theme).clicked() && can_unlock;
 
                             if enter_pressed || btn_clicked {
                                 app.attempt_unlock(ctx.clone());
