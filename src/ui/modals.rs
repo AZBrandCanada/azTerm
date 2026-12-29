@@ -1044,6 +1044,12 @@ pub fn render_lock_screen(app: &mut AppState, ctx: &egui::Context) {
                                     .hint_text("Enter app password...")
                                     .desired_width(f32::INFINITY),
                             );
+
+                            let can_unlock = can_try && !app.unlock_password_input.is_empty();
+                            let enter_pressed = can_unlock
+                                && (resp.lost_focus() || resp.has_focus())
+                                && ui.input(|i| i.key_pressed(egui::Key::Enter));
+
                             if can_try && !resp.has_focus() && !ui.input(|i| i.pointer.any_pressed()) {
                                 resp.request_focus();
                             }
@@ -1073,10 +1079,6 @@ pub fn render_lock_screen(app: &mut AppState, ctx: &egui::Context) {
                             }
 
                             ui.add_space(12.0);
-                            let enter_pressed = can_try
-                                && resp.lost_focus()
-                                && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                            let can_unlock = can_try && !app.unlock_password_input.is_empty();
                             let unlock_btn = if can_unlock {
                                 crate::modern::Button3D::new("Unlock")
                                     .fill(app.theme.accent_color())

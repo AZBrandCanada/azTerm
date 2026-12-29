@@ -230,10 +230,10 @@ pub fn cleanup_all_control_sockets() {
                     let _ = Command::new("ssh")
                         .args([
                             "-O",
-                            "exit",
+                            "stop",
                             "-o",
                             &format!("ControlPath={}", path.to_string_lossy()),
-                            "dummy_exit_target",
+                            "dummy_stop_target",
                         ])
                         .output();
                     let _ = fs::remove_file(&path);
