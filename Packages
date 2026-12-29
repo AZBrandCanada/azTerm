@@ -1,0 +1,19 @@
+Package: azterm
+Version: 1.7.4-1
+Architecture: amd64
+Maintainer: AZBrandCanada Developers
+Installed-Size: 18260
+Depends: libc6 (>= 2.43)
+Filename: ./azterm_amd64.deb
+Size: 6100584
+MD5sum: 302cc60c89b2e61d30724b59d9075d77
+SHA1: 5ddc355c40fced92b6ad119b65257ec3b778bedc
+SHA256: 7859f61f71a89738661e75ebf4703a8b0a52ad9ab40f0cc15f995270ba83ed92
+Section: utils
+Priority: optional
+Homepage: https://github.com/AZBrandCanada/azTerm
+Description: Fast, modern native cross-platform terminal, SSH profile manager, and SFTP
+ client
+ A fast, lightweight GPU-accelerated terminal emulator, SSH bookmark manager,
+ and SFTP client written in pure Rust.
+
