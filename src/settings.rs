@@ -8,6 +8,18 @@ pub enum BackspaceSequence {
     Backspace8, // ^H (0x08)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AppLockMode {
+    EveryOpen,
+    RebootOnly,
+}
+
+impl Default for AppLockMode {
+    fn default() -> Self {
+        Self::EveryOpen
+    }
+}
+
 fn default_scrollback_lines() -> usize {
     10000
 }
@@ -137,6 +149,21 @@ pub struct AppSettings {
     /// on the next launch.
     #[serde(default = "default_true")]
     pub use_daemon: bool,
+
+    #[serde(default)]
+    pub app_lock_salt_b64: String,
+    #[serde(default)]
+    pub app_lock_hash_b64: String,
+    #[serde(default)]
+    pub app_lock_mode: AppLockMode,
+    #[serde(default)]
+    pub app_lock_timeout_minutes: u32,
+    #[serde(default = "default_true")]
+    pub lock_clear_control_sockets: bool,
+    #[serde(default)]
+    pub app_locked_persisted: bool,
+    #[serde(default)]
+    pub app_last_unlocked_boot_id: String,
 }
 
 fn default_true() -> bool {
@@ -195,6 +222,13 @@ impl Default for AppSettings {
             terminal_font_path: String::new(),
             terminal_font_size: 13.5,
             use_daemon: true,
+            app_lock_salt_b64: String::new(),
+            app_lock_hash_b64: String::new(),
+            app_lock_mode: AppLockMode::EveryOpen,
+            app_lock_timeout_minutes: 0,
+            lock_clear_control_sockets: true,
+            app_locked_persisted: false,
+            app_last_unlocked_boot_id: String::new(),
         }
     }
 }
@@ -220,5 +254,9 @@ impl AppSettings {
 
     pub fn save(&self) {
         Database::save_settings(self);
+    }
+
+    pub fn has_app_password(&self) -> bool {
+        !self.app_lock_salt_b64.is_empty() && !self.app_lock_hash_b64.is_empty()
     }
 }

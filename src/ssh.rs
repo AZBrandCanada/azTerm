@@ -221,7 +221,26 @@ impl SshStore {
             t0.elapsed().as_millis()
         );
     }
-
+pub fn cleanup_all_control_sockets() {
+        let dir = Self::sockets_dir();
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) == Some("sock") {
+                    let _ = Command::new("ssh")
+                        .args([
+                            "-O",
+                            "exit",
+                            "-o",
+                            &format!("ControlPath={}", path.to_string_lossy()),
+                            "dummy_exit_target",
+                        ])
+                        .output();
+                    let _ = fs::remove_file(&path);
+                }
+            }
+        }
+    }
     pub fn ensure_secure_permissions(path_str: &str) {
         #[cfg(unix)]
         {

@@ -24,12 +24,34 @@ impl Database {
         let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
         let dir = PathBuf::from(home).join(".config/azterm");
         let _ = fs::create_dir_all(&dir);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(meta) = fs::metadata(&dir) {
+                let mut perms = meta.permissions();
+                if (perms.mode() & 0o777) != 0o700 {
+                    perms.set_mode(0o700);
+                    let _ = fs::set_permissions(&dir, perms);
+                }
+            }
+        }
         dir.join("azterm.db")
     }
 
     pub fn get_connection() -> Option<Connection> {
         let path = Self::db_path();
-        let conn = Connection::open(path).ok()?;
+        let conn = Connection::open(&path).ok()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(meta) = fs::metadata(&path) {
+                let mut perms = meta.permissions();
+                if (perms.mode() & 0o777) != 0o600 {
+                    perms.set_mode(0o600);
+                    let _ = fs::set_permissions(&path, perms);
+                }
+            }
+        }
         Self::init_tables(&conn).ok()?;
         Some(conn)
     }

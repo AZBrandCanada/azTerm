@@ -7,6 +7,7 @@ mod db;
 mod debug_log;
 mod fonts;
 mod modern;
+mod security;
 mod settings;
 mod sftp;
 mod ssh;
@@ -52,6 +53,14 @@ pub enum SettingsCategory {
     Sftp,
     System,
     Backup,
+    Security,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LockReason {
+    Startup,
+    Timeout,
+    Manual,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -436,6 +445,25 @@ pub struct AppState {
     /// Receiver for background backup/restore status. Drained every
     /// frame in update(); the backup UI lives in Settings → Backup.
     pub backup_rx: Option<Receiver<(String, bool)>>,
+
+    // ---- App Lock & Security state ----
+    pub is_locked: bool,
+    pub lock_reason: LockReason,
+    pub unlocked_daemon_key: Option<[u8; 32]>,
+    pub unlock_password_input: String,
+    pub unlock_show_password: bool,
+    pub unlock_error: Option<String>,
+    pub failed_unlock_attempts: u32,
+    pub unlock_cooldown_until: Option<std::time::Instant>,
+    pub last_activity: std::time::Instant,
+    pub initial_sessions_restored: bool,
+    pub pending_cli_launch: Option<CliLaunchOptions>,
+
+    pub sec_current_pw: String,
+    pub sec_new_pw: String,
+    pub sec_confirm_pw: String,
+    pub sec_show_pw: bool,
+    pub sec_status: Option<(String, bool)>,
 }
 
 
@@ -473,11 +501,40 @@ impl AppState {
         let _ = fonts::apply_to_egui(&cc.egui_ctx, &settings.ui_font_path, &[]);
         let applied_ui_font_init = settings.ui_font_path.clone();
 
-        // Daemon: if enabled, ensure a background process is running
-        // and connect to it. Falls back to in-process mode cleanly if
-        // the daemon binary is missing or fails to start.
-        let daemon = if settings.use_daemon {
-            daemon_client::ensure_daemon_running().map(Arc::new)
+        let mut start_locked = false;
+        let mut initial_daemon_key: Option<[u8; 32]> = None;
+
+        if settings.has_app_password() {
+            if settings.app_locked_persisted {
+                start_locked = true;
+            } else {
+                match settings.app_lock_mode {
+                    settings::AppLockMode::EveryOpen => {
+                        security::clear_runtime_daemon_key();
+                        start_locked = true;
+                    }
+                    settings::AppLockMode::RebootOnly => {
+                        let boot_id = security::current_boot_id();
+                        let same_boot = !boot_id.is_empty()
+                            && boot_id == settings.app_last_unlocked_boot_id;
+                        if same_boot {
+                            if let Some(dk) = security::read_runtime_daemon_key() {
+                                initial_daemon_key = Some(dk);
+                            } else {
+                                start_locked = true;
+                            }
+                        } else {
+                            security::clear_runtime_daemon_key();
+                            start_locked = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Daemon: only connect/spawn on startup if NOT locked.
+        let daemon = if settings.use_daemon && !start_locked {
+            daemon_client::ensure_daemon_running_with_key(initial_daemon_key.as_ref()).map(Arc::new)
         } else {
             None
         };
@@ -576,16 +633,36 @@ impl AppState {
             backup_remote_refreshing: false,
             backup_local_path: default_backup_local_path(),
             backup_rx: None,
+
+            is_locked: start_locked,
+            lock_reason: LockReason::Startup,
+            unlocked_daemon_key: initial_daemon_key,
+            unlock_password_input: String::new(),
+            unlock_show_password: false,
+            unlock_error: None,
+            failed_unlock_attempts: 0,
+            unlock_cooldown_until: None,
+            last_activity: std::time::Instant::now(),
+            initial_sessions_restored: !start_locked,
+            pending_cli_launch: if start_locked { Some(cli.clone()) } else { None },
+
+            sec_current_pw: String::new(),
+            sec_new_pw: String::new(),
+            sec_confirm_pw: String::new(),
+            sec_show_pw: false,
+            sec_status: None,
         };
 
         app.schedule_boot_update_check(cc.egui_ctx.clone());
 
-        if let Some(dir) = cli.working_directory {
-            app.spawn_local_terminal(cc.egui_ctx.clone(), Some(dir));
-        } else if let Some(url) = cli.ssh_url {
-            app.handle_ssh_url_launch(&url, cc.egui_ctx.clone());
-        } else {
-            app.restore_saved_sessions(cc.egui_ctx.clone());
+        if !start_locked {
+            if let Some(dir) = cli.working_directory {
+                app.spawn_local_terminal(cc.egui_ctx.clone(), Some(dir));
+            } else if let Some(url) = cli.ssh_url {
+                app.handle_ssh_url_launch(&url, cc.egui_ctx.clone());
+            } else {
+                app.restore_saved_sessions(cc.egui_ctx.clone());
+            }
         }
 
         app
@@ -2073,7 +2150,117 @@ impl AppState {
         self.pending_keygen_overwrite = None;
         self.keygen_overwrite_input.clear();
     }
+pub fn lock_app(&mut self, reason: LockReason) {
+        if !self.settings.has_app_password() || self.is_locked {
+            return;
+        }
 
+        self.persist_sessions();
+        self.unlocked_daemon_key = None;
+        security::clear_runtime_daemon_key();
+
+        self.settings.app_locked_persisted = true;
+        self.settings.save();
+
+        if self.settings.lock_clear_control_sockets {
+            std::thread::spawn(|| {
+                SshStore::cleanup_all_control_sockets();
+            });
+        }
+
+        // For daemon-backed sessions, drop GUI handles and buffers so zero
+        // decrypted scrollback remains in GUI memory while locked. The daemon
+        // keeps every background session alive and encrypted in its RAM.
+        if self.daemon.is_some() {
+            self.sessions.retain(|s| !s.is_daemon());
+            if self.sessions.is_empty() {
+                self.workspaces.clear();
+                self.initial_sessions_restored = false;
+            }
+            self.daemon = None;
+        }
+
+        // Clear sensitive modal inputs.
+        self.unlock_password_input.clear();
+        self.unlock_show_password = false;
+        self.unlock_error = None;
+        self.sec_current_pw.clear();
+        self.sec_new_pw.clear();
+        self.sec_confirm_pw.clear();
+        self.sec_show_pw = false;
+        self.backup_password.clear();
+        self.backup_confirm_password.clear();
+        self.keygen_passphrase.clear();
+        self.keygen_confirm_passphrase.clear();
+        self.ssh_auth_modal = None;
+
+        self.lock_reason = reason;
+        self.is_locked = true;
+    }
+
+    pub fn attempt_unlock(&mut self, ctx: egui::Context) {
+        if let Some(until) = self.unlock_cooldown_until {
+            if std::time::Instant::now() < until {
+                return;
+            }
+        }
+
+        let Some(daemon_key) = security::verify_password(
+            &self.unlock_password_input,
+            &self.settings.app_lock_salt_b64,
+            &self.settings.app_lock_hash_b64,
+        ) else {
+            self.failed_unlock_attempts += 1;
+            self.unlock_password_input.clear();
+            if self.failed_unlock_attempts >= 5 {
+                self.unlock_cooldown_until =
+                    Some(std::time::Instant::now() + std::time::Duration::from_secs(5));
+                self.failed_unlock_attempts = 0;
+            }
+            self.unlock_error = Some("Incorrect password.".to_string());
+            return;
+        };
+
+        self.failed_unlock_attempts = 0;
+        self.unlock_cooldown_until = None;
+        self.unlock_password_input.clear();
+        self.unlock_show_password = false;
+        self.unlock_error = None;
+
+        self.unlocked_daemon_key = Some(daemon_key);
+        self.is_locked = false;
+        self.last_activity = std::time::Instant::now();
+
+        self.settings.app_locked_persisted = false;
+        self.settings.app_last_unlocked_boot_id = security::current_boot_id();
+        self.settings.save();
+
+        if self.settings.app_lock_mode == settings::AppLockMode::RebootOnly {
+            security::write_runtime_daemon_key(&daemon_key);
+        } else {
+            security::clear_runtime_daemon_key();
+        }
+
+        if self.settings.use_daemon && self.daemon.is_none() {
+            self.daemon =
+                daemon_client::ensure_daemon_running_with_key(Some(&daemon_key)).map(Arc::new);
+        }
+
+        if !self.initial_sessions_restored {
+            self.initial_sessions_restored = true;
+            if let Some(cli) = self.pending_cli_launch.take() {
+                if let Some(dir) = cli.working_directory {
+                    self.spawn_local_terminal(ctx.clone(), Some(dir));
+                } else if let Some(url) = cli.ssh_url {
+                    self.handle_ssh_url_launch(&url, ctx.clone());
+                } else {
+                    self.restore_saved_sessions(ctx.clone());
+                }
+            } else {
+                self.restore_saved_sessions(ctx.clone());
+            }
+        }
+    }
     fn handle_zoom_shortcuts(&mut self, ctx: &egui::Context) {
         let is_ctrl = ctx.input(|i| i.modifiers.ctrl && !i.modifiers.alt);
         let mut zoom_delta = 0.0_f32;
@@ -2298,6 +2485,64 @@ impl eframe::App for AppState {
         if !self.settings.use_system_titlebar {
             let is_max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
             handle_window_resize_borders(ctx, is_max, self.theme.accent_color());
+        }
+
+        // Inactivity auto-lock + Ctrl+Shift+L quick lock
+        if !self.is_locked && self.settings.has_app_password() {
+            let lock_shortcut = ctx.input(|i| {
+                i.modifiers.ctrl
+                    && i.modifiers.shift
+                    && !i.modifiers.alt
+                    && i.key_pressed(egui::Key::L)
+            });
+            if lock_shortcut {
+                self.lock_app(LockReason::Manual);
+            } else if self.settings.app_lock_timeout_minutes > 0 {
+                let user_active = ctx.input(|i| {
+                    i.pointer.any_pressed()
+                        || i.pointer.any_released()
+                        || i.pointer.delta() != egui::Vec2::ZERO
+                        || i.raw_scroll_delta != egui::Vec2::ZERO
+                        || i.smooth_scroll_delta != egui::Vec2::ZERO
+                        || !i.events.is_empty()
+                });
+                if user_active {
+                    self.last_activity = std::time::Instant::now();
+                }
+                let limit = std::time::Duration::from_secs(
+                    self.settings.app_lock_timeout_minutes as u64 * 60,
+                );
+                if self.last_activity.elapsed() >= limit {
+                    self.lock_app(LockReason::Timeout);
+                } else {
+                    ctx.request_repaint_after(std::time::Duration::from_secs(5));
+                }
+            }
+        }
+
+        if self.is_locked {
+            // Keep any in-process (non-daemon) PTYs drained so child processes don't stall.
+            for s in &mut self.sessions {
+                s.poll_updates();
+            }
+            ui::modals::render_lock_screen(self, ctx);
+            if !self.settings.use_system_titlebar
+                && !ctx.input(|i| i.viewport().maximized.unwrap_or(false))
+            {
+                let border_painter = ctx.layer_painter(egui::LayerId::new(
+                    egui::Order::Foreground,
+                    egui::Id::new("azterm_outer_border"),
+                ));
+                border_painter.rect_stroke(
+                    ctx.screen_rect().shrink(0.5),
+                    egui::Rounding::same(12.0),
+                    egui::Stroke::new(
+                        1.0_f32,
+                        modern::with_alpha(self.theme.border_color(), 190),
+                    ),
+                );
+            }
+            return;
         }
 
         self.handle_zoom_shortcuts(ctx);

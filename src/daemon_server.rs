@@ -9,7 +9,10 @@
 //
 // Protocol lives in src/daemon.rs, shared with the GUI via #[path].
 
-use crate::daemon::{b64_decode, b64_encode, read_msg, write_msg, Request, Response, SessionInfo, socket_path, PROTO_VERSION};
+use crate::daemon::{
+    b64_decode, b64_encode, constant_time_eq, derive_conn_keys, random_bytes, read_enc_msg,
+    write_enc_msg, Request, Response, SessionInfo, socket_path, PROTO_VERSION,
+};
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
@@ -173,8 +176,26 @@ impl DaemonSession {
 }
 
 type Shared = Arc<Mutex<HashMap<u64, Arc<DaemonSession>>>>;
+type AuthKey = Arc<Mutex<Option<[u8; 32]>>>;
+
+fn read_initial_auth_key() -> Option<[u8; 32]> {
+    if std::env::args().any(|a| a == "--auth-stdin") {
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).is_ok() {
+            let decoded = b64_decode(line.trim());
+            if decoded.len() == 32 {
+                let mut k = [0u8; 32];
+                k.copy_from_slice(&decoded);
+                return Some(k);
+            }
+        }
+    }
+    None
+}
 
 pub fn run() {
+    let initial_key = read_initial_auth_key();
+    let auth_key: AuthKey = Arc::new(Mutex::new(initial_key));
     let path = socket_path();
     let lock_path = path.with_extension("lock");
 
@@ -212,6 +233,15 @@ pub fn run() {
             std::process::exit(1);
         }
     };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = std::fs::metadata(&path) {
+            let mut perms = meta.permissions();
+            perms.set_mode(0o600);
+            let _ = std::fs::set_permissions(&path, perms);
+        }
+    }
     eprintln!("azterm-daemon: listening on {}", path.display());
 
     let shared: Shared = Arc::new(Mutex::new(HashMap::new()));
@@ -219,8 +249,9 @@ pub fn run() {
     for stream in listener.incoming() {
         if let Ok(s) = stream {
             let sh = shared.clone();
+            let ak = auth_key.clone();
             thread::spawn(move || {
-                let _ = handle_client(s, sh);
+                let _ = handle_client(s, sh, ak);
             });
         }
     }
@@ -246,37 +277,123 @@ fn acquire_daemon_lock(lock_path: &std::path::Path) -> Option<std::fs::File> {
     }
 }
 
-fn handle_client(mut stream: UnixStream, shared: Shared) -> std::io::Result<()> {
+fn handle_client(mut stream: UnixStream, shared: Shared, auth_key: AuthKey) -> std::io::Result<()> {
+    let mut conn_key: Option<[u8; 32]> = None;
+    let mut pending_challenge: Option<[u8; 32]> = None;
+
     loop {
-        let req: Request = match read_msg(&mut stream) {
+        let req: Request = match read_enc_msg(&mut stream, conn_key.as_ref()) {
             Ok(r) => r,
             Err(_) => return Ok(()),
         };
 
+        let key_required = auth_key.lock().unwrap().is_some();
+        let is_authorized = !key_required || conn_key.is_some();
+
         match req {
-            Request::Ping => write_msg(
-                &mut stream,
-                &Response::Pong {
-                    proto_version: PROTO_VERSION,
-                },
-            )?,
+            Request::Ping => {
+                if key_required {
+                    let mut ch = [0u8; 32];
+                    random_bytes(&mut ch);
+                    pending_challenge = Some(ch);
+                    write_enc_msg(
+                        &mut stream,
+                        &Response::Pong {
+                            proto_version: PROTO_VERSION,
+                            auth_required: true,
+                            challenge_b64: Some(b64_encode(&ch)),
+                        },
+                        conn_key.as_ref(),
+                    )?;
+                } else {
+                    write_enc_msg(
+                        &mut stream,
+                        &Response::Pong {
+                            proto_version: PROTO_VERSION,
+                            auth_required: false,
+                            challenge_b64: None,
+                        },
+                        conn_key.as_ref(),
+                    )?;
+                }
+            }
+
+            Request::Auth { proof_b64 } => {
+                let Some(ch) = pending_challenge.take() else {
+                    write_enc_msg(
+                        &mut stream,
+                        &Response::Error("no challenge".into()),
+                        None,
+                    )?;
+                    return Ok(());
+                };
+                let key_opt = *auth_key.lock().unwrap();
+                let Some(k) = key_opt else {
+                    write_enc_msg(&mut stream, &Response::Ok, None)?;
+                    continue;
+                };
+                let (expected_proof, derived_conn) = derive_conn_keys(&k, &ch);
+                let provided = b64_decode(&proof_b64);
+                if constant_time_eq(&provided, &expected_proof) {
+                    write_enc_msg(&mut stream, &Response::Ok, None)?;
+                    conn_key = Some(derived_conn);
+                } else {
+                    write_enc_msg(
+                        &mut stream,
+                        &Response::Error("unauthorized".into()),
+                        None,
+                    )?;
+                    return Ok(());
+                }
+            }
+
+            _ if !is_authorized => {
+                write_enc_msg(
+                    &mut stream,
+                    &Response::Error("authentication required".into()),
+                    None,
+                )?;
+                return Ok(());
+            }
+
+            Request::SetAuthKey { key_b64 } => {
+                let new_key = match key_b64 {
+                    Some(b64) => {
+                        let bytes = b64_decode(&b64);
+                        if bytes.len() != 32 {
+                            write_enc_msg(
+                                &mut stream,
+                                &Response::Error("invalid key length".into()),
+                                conn_key.as_ref(),
+                            )?;
+                            continue;
+                        }
+                        let mut arr = [0u8; 32];
+                        arr.copy_from_slice(&bytes);
+                        Some(arr)
+                    }
+                    None => None,
+                };
+                *auth_key.lock().unwrap() = new_key;
+                write_enc_msg(&mut stream, &Response::Ok, conn_key.as_ref())?;
+            }
 
             Request::List => {
                 let sessions: Vec<SessionInfo> = {
                     let sh = shared.lock().unwrap();
                     sh.values().map(|s| s.info()).collect()
                 };
-                write_msg(&mut stream, &Response::Sessions(sessions))?;
+                write_enc_msg(&mut stream, &Response::Sessions(sessions), conn_key.as_ref())?;
             }
 
             Request::NewLocal { id, title, cwd, shell, cols, rows } => {
                 let r = create_local(id, title, cwd, shell, cols, rows, shared.clone());
-                write_msg(&mut stream, &result_resp(r))?;
+                write_enc_msg(&mut stream, &result_resp(r), conn_key.as_ref())?;
             }
 
             Request::NewSsh { id, title, spec, cols, rows } => {
                 let r = create_ssh(id, title, spec, cols, rows, shared.clone());
-                write_msg(&mut stream, &result_resp(r))?;
+                write_enc_msg(&mut stream, &result_resp(r), conn_key.as_ref())?;
             }
 
             Request::Kill { id } => {
@@ -288,16 +405,10 @@ fn handle_client(mut stream: UnixStream, shared: Shared) -> std::io::Result<()> 
                     *s.alive.lock().unwrap() = false;
                     s.kill_child();
                 }
-                write_msg(&mut stream, &Response::Ok)?;
+                write_enc_msg(&mut stream, &Response::Ok, conn_key.as_ref())?;
             }
 
             Request::Shutdown => {
-                // Fire-and-forget from the GUI: kill every child,
-                // unlink the socket so a later try_connect() sees
-                // "no daemon", then exit. The kernel releases the
-                // singleton flock on exit, so a fresh daemon can
-                // start immediately if the user toggles the setting
-                // back on.
                 let victims: Vec<_> = {
                     let mut sh = shared.lock().unwrap();
                     sh.drain().map(|(_, s)| s).collect()
@@ -318,20 +429,17 @@ fn handle_client(mut stream: UnixStream, shared: Shared) -> std::io::Result<()> 
                 let sess = match sess {
                     Some(s) => s,
                     None => {
-                        write_msg(&mut stream, &Response::Error("session not found".into()))?;
+                        write_enc_msg(
+                            &mut stream,
+                            &Response::Error("session not found".into()),
+                            conn_key.as_ref(),
+                        )?;
                         continue;
                     }
                 };
                 sess.resize(cols, rows);
-                write_msg(&mut stream, &Response::Attached { id })?;
+                write_enc_msg(&mut stream, &Response::Attached { id }, conn_key.as_ref())?;
 
-                // Mode preamble first: re-apply the current DEC
-                // private modes (alt screen, mouse reporting, etc.).
-                // The replay buffer is a rolling window, so the
-                // initial mode-setting sequences a TUI emits at
-                // startup may have been trimmed. Without this, a
-                // fresh Term on reattach has no idea it should be in
-                // alt screen or accept mouse clicks.
                 {
                     let preamble = sess
                         .modes
@@ -339,51 +447,46 @@ fn handle_client(mut stream: UnixStream, shared: Shared) -> std::io::Result<()> 
                         .unwrap_or_else(|e| e.into_inner())
                         .preamble();
                     if !preamble.is_empty() {
-                        write_msg(
+                        write_enc_msg(
                             &mut stream,
                             &Response::Output {
                                 bytes_b64: b64_encode(&preamble),
                             },
+                            conn_key.as_ref(),
                         )?;
                     }
                 }
 
-                // Replay scrollback next.
                 let replay_bytes: Vec<u8> = {
                     let r = sess.replay.lock().unwrap();
                     r.iter().copied().collect()
                 };
                 if !replay_bytes.is_empty() {
-                    write_msg(
+                    write_enc_msg(
                         &mut stream,
                         &Response::Output {
                             bytes_b64: b64_encode(&replay_bytes),
                         },
+                        conn_key.as_ref(),
                     )?;
                 }
 
-                // If the child process already exited while this client
-                // was disconnected (e.g. SSH timed out, user typed
-                // 'exit', server dropped the connection), do NOT enter
-                // the streaming loop. The reader thread that would feed
-                // subscribers has already exited, so the loop would hang
-                // forever and the client would never learn the session
-                // is dead. Send Closed immediately so the GUI flips the
-                // tile to "session ended" and shows the Reconnect
-                // overlay.
-                let alive_now =
-                    *sess.alive.lock().unwrap_or_else(|e| e.into_inner());
+                let alive_now = *sess.alive.lock().unwrap_or_else(|e| e.into_inner());
                 if !alive_now {
-                    write_msg(&mut stream, &Response::Closed)?;
+                    write_enc_msg(&mut stream, &Response::Closed, conn_key.as_ref())?;
                     return Ok(());
                 }
 
-                stream_output(stream, sess)?;
+                stream_output(stream, sess, conn_key)?;
                 return Ok(());
             }
 
             _ => {
-                write_msg(&mut stream, &Response::Error("unexpected request".into()))?;
+                write_enc_msg(
+                    &mut stream,
+                    &Response::Error("unexpected request".into()),
+                    conn_key.as_ref(),
+                )?;
             }
         }
     }
@@ -396,7 +499,11 @@ fn result_resp(r: Result<(), String>) -> Response {
     }
 }
 
-fn stream_output(stream: UnixStream, sess: Arc<DaemonSession>) -> std::io::Result<()> {
+fn stream_output(
+    stream: UnixStream,
+    sess: Arc<DaemonSession>,
+    conn_key: Option<[u8; 32]>,
+) -> std::io::Result<()> {
     let read_stream = stream.try_clone()?;
     let write_stream = Arc::new(Mutex::new(stream));
     let shutdown = Arc::new(AtomicBool::new(false));
@@ -404,7 +511,6 @@ fn stream_output(stream: UnixStream, sess: Arc<DaemonSession>) -> std::io::Resul
     let (tx, rx): (SyncSender<Vec<u8>>, Receiver<Vec<u8>>) = sync_channel(1024);
     sess.subscribers.lock().unwrap().push(tx);
 
-    // Writer thread — forwards broadcast output to this client.
     let ws = write_stream.clone();
     let sd = shutdown.clone();
     let w_thread = thread::spawn(move || {
@@ -412,11 +518,12 @@ fn stream_output(stream: UnixStream, sess: Arc<DaemonSession>) -> std::io::Resul
             match rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(bytes) => {
                     let mut w = ws.lock().unwrap();
-                    if write_msg(
+                    if write_enc_msg(
                         &mut *w,
                         &Response::Output {
                             bytes_b64: b64_encode(&bytes),
                         },
+                        conn_key.as_ref(),
                     )
                     .is_err()
                     {
@@ -428,14 +535,13 @@ fn stream_output(stream: UnixStream, sess: Arc<DaemonSession>) -> std::io::Resul
             }
         }
         if let Ok(mut w) = ws.lock() {
-            let _ = write_msg(&mut *w, &Response::Closed);
+            let _ = write_enc_msg(&mut *w, &Response::Closed, conn_key.as_ref());
         }
     });
 
-    // Reader loop — Input + Resize from this client.
     let mut reader = read_stream;
     loop {
-        let req: Request = match read_msg(&mut reader) {
+        let req: Request = match read_enc_msg(&mut reader, conn_key.as_ref()) {
             Ok(r) => r,
             Err(_) => break,
         };
@@ -443,24 +549,6 @@ fn stream_output(stream: UnixStream, sess: Arc<DaemonSession>) -> std::io::Resul
             Request::Input { bytes_b64 } => {
                 let bytes = b64_decode(&bytes_b64);
                 if !bytes.is_empty() {
-                    // BLOCKING send. Do not change this back to
-                    // try_send().
-                    //
-                    // The channel to the PTY writer is bounded. If
-                    // it is full — which happens the moment nano,
-                    // vim, or any TUI is slow to drain its stdin —
-                    // try_send() returns Err(Full) and the keystroke
-                    // is silently thrown away. From the user's side
-                    // the cursor "moves less than I pressed", or a
-                    // whole sequence of arrows is dropped, and
-                    // eventually they are editing at a different
-                    // position than the display shows.
-                    //
-                    // Blocking here backpressures the client's
-                    // writer thread, which backpressures the UI's
-                    // input channel. Input is never lost. The
-                    // observed effect during a slow redraw is a
-                    // momentary lag, which is correct.
                     let _ = sess.writer_tx.send(bytes);
                 }
             }

@@ -915,3 +915,173 @@ pub fn render_key_delete_modal(app: &mut AppState, ctx: &egui::Context) {
         app.key_delete_input.clear();
     }
 }
+pub fn render_lock_screen(app: &mut AppState, ctx: &egui::Context) {
+    if !app.settings.use_system_titlebar {
+        let is_max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        let win_r = if !is_max { 12.0 } else { 0.0 };
+        egui::TopBottomPanel::top("lock_titlebar")
+            .frame(
+                egui::Frame::none()
+                    .fill(app.theme.bg_panel_color())
+                    .rounding(egui::Rounding {
+                        nw: win_r,
+                        ne: win_r,
+                        sw: 0.0,
+                        se: 0.0,
+                    })
+                    .inner_margin(egui::Margin::symmetric(12.0, 6.0)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let drag = ui.add(
+                        egui::Label::new(
+                            egui::RichText::new("AZTerm · Locked")
+                                .strong()
+                                .color(app.theme.text_primary_color()),
+                        )
+                        .sense(egui::Sense::click_and_drag()),
+                    );
+                    if drag.drag_started_by(egui::PointerButton::Primary) {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if crate::modern::Button3D::new("")
+                            .compact()
+                            .ghost()
+                            .min_size(egui::vec2(28.0, 24.0))
+                            .icon(crate::modern::ModernIcon::Close)
+                            .text_color(app.theme.text_muted_color())
+                            .show(ui, &app.theme)
+                            .clicked()
+                        {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                        if crate::modern::Button3D::new("")
+                            .compact()
+                            .ghost()
+                            .min_size(egui::vec2(28.0, 24.0))
+                            .icon(crate::modern::ModernIcon::Minimize)
+                            .text_color(app.theme.text_muted_color())
+                            .show(ui, &app.theme)
+                            .clicked()
+                        {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                        }
+                    });
+                });
+            });
+    }
+
+    egui::CentralPanel::default()
+        .frame(egui::Frame::none().fill(app.theme.bg_main_color()))
+        .show(ctx, |ui| {
+            let cooldown_secs = app
+                .unlock_cooldown_until
+                .and_then(|t| t.checked_duration_since(std::time::Instant::now()))
+                .map(|d| d.as_secs() + 1);
+            if cooldown_secs.is_some() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(250));
+            }
+
+            ui.centered_and_justified(|ui| {
+                egui::Frame::none()
+                    .fill(app.theme.bg_card_color())
+                    .stroke(egui::Stroke::new(1.0_f32, app.theme.border_color()))
+                    .rounding(12.0)
+                    .inner_margin(egui::Margin::same(26.0))
+                    .show(ui, |ui| {
+                        ui.set_max_width(400.0);
+                        ui.vertical(|ui| {
+                            ui.label(
+                                egui::RichText::new("AZTerm is Locked")
+                                    .strong()
+                                    .size(20.0)
+                                    .color(app.theme.accent_color()),
+                            );
+                            ui.add_space(4.0);
+                            let subtitle = match app.lock_reason {
+                                crate::LockReason::Startup => {
+                                    "Enter your app password to unlock AZTerm."
+                                }
+                                crate::LockReason::Timeout => {
+                                    "Locked automatically due to inactivity."
+                                }
+                                crate::LockReason::Manual => {
+                                    "Locked by user. Enter your password to continue."
+                                }
+                            };
+                            ui.label(
+                                egui::RichText::new(subtitle)
+                                    .small()
+                                    .color(app.theme.text_muted_color()),
+                            );
+
+                            if app.settings.use_daemon {
+                                ui.add_space(4.0);
+                                ui.label(
+                                    egui::RichText::new(
+                                        "Background sessions remain active and encrypted.",
+                                    )
+                                    .small()
+                                    .color(app.theme.success_color()),
+                                );
+                            }
+
+                            ui.add_space(14.0);
+                            ui.label("App Password:");
+
+                            let can_try = cooldown_secs.is_none();
+                            let resp = ui.add_enabled(
+                                can_try,
+                                egui::TextEdit::singleline(&mut app.unlock_password_input)
+                                    .password(!app.unlock_show_password)
+                                    .hint_text("Enter app password...")
+                                    .desired_width(f32::INFINITY),
+                            );
+                            if can_try && !resp.has_focus() && !ui.input(|i| i.pointer.any_pressed()) {
+                                resp.request_focus();
+                            }
+
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                ui.checkbox(&mut app.unlock_show_password, "Show");
+                            });
+
+                            if let Some(secs) = cooldown_secs {
+                                ui.add_space(6.0);
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "Too many failed attempts. Try again in {}s.",
+                                        secs
+                                    ))
+                                    .small()
+                                    .color(app.theme.danger_color()),
+                                );
+                            } else if let Some(ref err) = app.unlock_error {
+                                ui.add_space(6.0);
+                                ui.label(
+                                    egui::RichText::new(err)
+                                        .small()
+                                        .color(app.theme.danger_color()),
+                                );
+                            }
+
+                            ui.add_space(12.0);
+                            let enter_pressed = can_try
+                                && resp.lost_focus()
+                                && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                            let btn_clicked = ui
+                                .add_enabled_ui(can_try && !app.unlock_password_input.is_empty(), |ui| {
+                                    crate::modern::button_accent(ui, &app.theme, "Unlock")
+                                })
+                                .inner
+                                .clicked();
+
+                            if enter_pressed || btn_clicked {
+                                app.attempt_unlock(ctx.clone());
+                            }
+                        });
+                    });
+            });
+        });
+}

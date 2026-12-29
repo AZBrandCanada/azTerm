@@ -70,17 +70,30 @@ pub fn render_settings_view(app: &mut AppState, ctx: &egui::Context, ui: &mut eg
             if nav_item(ui, SettingsCategory::Backup, "Backup & Restore", app.settings_category, &app.theme) {
                 app.settings_category = SettingsCategory::Backup;
             }
+            ui.add_space(4.0);
+            if nav_item(ui, SettingsCategory::Security, "Security & Lock", app.settings_category, &app.theme) {
+                app.settings_category = SettingsCategory::Security;
+            }
 
             ui.add_space(20.0);
             ui.separator();
             ui.add_space(8.0);
             if crate::modern::button(ui, &app.theme, "Restore Defaults").clicked() {
-                app.settings = crate::settings::AppSettings::default();
+                let mut defaults = crate::settings::AppSettings::default();
+                // Never wipe app lock credentials via Restore Defaults.
+                defaults.app_lock_salt_b64 = app.settings.app_lock_salt_b64.clone();
+                defaults.app_lock_hash_b64 = app.settings.app_lock_hash_b64.clone();
+                defaults.app_lock_mode = app.settings.app_lock_mode;
+                defaults.app_lock_timeout_minutes = app.settings.app_lock_timeout_minutes;
+                defaults.lock_clear_control_sockets = app.settings.lock_clear_control_sockets;
+                defaults.app_locked_persisted = app.settings.app_locked_persisted;
+                defaults.app_last_unlocked_boot_id = app.settings.app_last_unlocked_boot_id.clone();
+                app.settings = defaults;
                 app.settings.save();
                 app.theme = ThemeConfig::default();
                 Database::save_active_theme(&app.theme);
                 ctx.set_zoom_factor(1.0);
-                app.set_toast("Defaults Restored");
+                app.set_toast("Defaults Restored (security settings preserved)");
             }
         });
 
@@ -709,6 +722,9 @@ pub fn render_settings_view(app: &mut AppState, ctx: &egui::Context, ui: &mut eg
                         SettingsCategory::Backup => {
                             render_backup_category(app, ctx, ui);
                         }
+                        SettingsCategory::Security => {
+                            render_security_category(app, ui, &mut changed);
+                        }
                         SettingsCategory::System => {
                             ui.label(egui::RichText::new("Application & System").strong().size(16.0).color(app.theme.accent_color()));
                             ui.label(egui::RichText::new("Window behavior, multi-instance options, and update checks.").small().color(app.theme.text_muted_color()));
@@ -1183,4 +1199,330 @@ fn render_backup_category(app: &mut AppState, ctx: &egui::Context, ui: &mut egui
             }),
         );
     }
+}
+fn format_timeout_label(minutes: u32) -> String {
+    if minutes == 0 {
+        "Off (Never auto-lock)".to_string()
+    } else if minutes < 60 {
+        format!("{} minutes", minutes)
+    } else {
+        let hrs = minutes / 60;
+        let mins = minutes % 60;
+        if mins == 0 {
+            format!("{} hour{}", hrs, if hrs == 1 { "" } else { "s" })
+        } else {
+            format!("{}h {}m", hrs, mins)
+        }
+    }
+}
+
+fn render_security_category(app: &mut AppState, ui: &mut egui::Ui, changed: &mut bool) {
+    use crate::settings::AppLockMode;
+
+    ui.label(
+        egui::RichText::new("Security & App Lock")
+            .strong()
+            .size(16.0)
+            .color(app.theme.accent_color()),
+    );
+    ui.label(
+        egui::RichText::new(
+            "Protect AZTerm, active background sessions, SSH profiles, and SFTP behind a local password.",
+        )
+        .small()
+        .color(app.theme.text_muted_color()),
+    );
+    ui.add_space(12.0);
+
+    let has_pw = app.settings.has_app_password();
+    ui.horizontal(|ui| {
+        let (badge_txt, badge_col) = if has_pw {
+            ("App Lock: Enabled", app.theme.success_color())
+        } else {
+            ("App Lock: Disabled", app.theme.text_muted_color())
+        };
+        ui.label(egui::RichText::new(badge_txt).strong().color(badge_col));
+
+        if has_pw {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if crate::modern::button_accent(ui, &app.theme, "Lock Now").clicked() {
+                    app.lock_app(crate::LockReason::Manual);
+                }
+            });
+        }
+    });
+
+    ui.add_space(10.0);
+    ui.separator();
+    ui.add_space(10.0);
+
+    // ---- Password setup / change / remove ----
+    ui.label(
+        egui::RichText::new(if has_pw {
+            "Change or Remove App Password"
+        } else {
+            "Set App Password"
+        })
+        .strong()
+        .color(app.theme.text_primary_color()),
+    );
+    ui.add_space(6.0);
+
+    if has_pw {
+        ui.horizontal(|ui| {
+            ui.label("Current Password:");
+            ui.add(
+                egui::TextEdit::singleline(&mut app.sec_current_pw)
+                    .password(!app.sec_show_pw)
+                    .desired_width(240.0),
+            );
+            ui.checkbox(&mut app.sec_show_pw, "Show");
+        });
+        ui.add_space(4.0);
+    } else {
+        ui.checkbox(&mut app.sec_show_pw, "Show password");
+    }
+
+    ui.horizontal(|ui| {
+        ui.label("New Password:     ");
+        ui.add(
+            egui::TextEdit::singleline(&mut app.sec_new_pw)
+                .password(!app.sec_show_pw)
+                .desired_width(240.0)
+                .hint_text("Minimum 6 characters"),
+        );
+    });
+    ui.horizontal(|ui| {
+        ui.label("Confirm Password: ");
+        ui.add(
+            egui::TextEdit::singleline(&mut app.sec_confirm_pw)
+                .password(!app.sec_show_pw)
+                .desired_width(240.0),
+        );
+    });
+
+    let pw_match = !app.sec_new_pw.is_empty() && app.sec_new_pw == app.sec_confirm_pw;
+    let pw_len_ok = app.sec_new_pw.chars().count() >= 6;
+    if !app.sec_new_pw.is_empty() || !app.sec_confirm_pw.is_empty() {
+        if !pw_len_ok {
+            ui.label(
+                egui::RichText::new("Password must be at least 6 characters.")
+                    .small()
+                    .color(app.theme.danger_color()),
+            );
+        } else if !pw_match {
+            ui.label(
+                egui::RichText::new("Passwords do not match.")
+                    .small()
+                    .color(app.theme.danger_color()),
+            );
+        } else {
+            ui.label(
+                egui::RichText::new("Passwords match.")
+                    .small()
+                    .color(app.theme.success_color()),
+            );
+        }
+    }
+
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        let can_set = pw_match
+            && pw_len_ok
+            && (!has_pw || !app.sec_current_pw.is_empty());
+        let btn_label = if has_pw {
+            "Update Password"
+        } else {
+            "Enable App Lock"
+        };
+
+        if ui
+            .add_enabled_ui(can_set, |ui| {
+                crate::modern::button_accent(ui, &app.theme, btn_label)
+            })
+            .inner
+            .clicked()
+        {
+            if has_pw
+                && crate::security::verify_password(
+                    &app.sec_current_pw,
+                    &app.settings.app_lock_salt_b64,
+                    &app.settings.app_lock_hash_b64,
+                )
+                .is_none()
+            {
+                app.sec_status = Some(("Current password is incorrect.".into(), true));
+            } else {
+                let (salt, verifier, daemon_key) =
+                    crate::security::create_password_credentials(&app.sec_new_pw);
+                app.settings.app_lock_salt_b64 = salt;
+                app.settings.app_lock_hash_b64 = verifier;
+                app.settings.app_locked_persisted = false;
+                app.settings.app_last_unlocked_boot_id = crate::security::current_boot_id();
+                app.settings.save();
+
+                app.unlocked_daemon_key = Some(daemon_key);
+                if app.settings.app_lock_mode == AppLockMode::RebootOnly {
+                    crate::security::write_runtime_daemon_key(&daemon_key);
+                } else {
+                    crate::security::clear_runtime_daemon_key();
+                }
+
+                if let Some(ref daemon) = app.daemon {
+                    let _ = daemon.set_auth_key(Some(&daemon_key));
+                }
+
+                app.sec_current_pw.clear();
+                app.sec_new_pw.clear();
+                app.sec_confirm_pw.clear();
+                app.sec_show_pw = false;
+                app.last_activity = std::time::Instant::now();
+                app.sec_status = Some((
+                    "App password saved and background daemon secured.".into(),
+                    false,
+                ));
+                app.set_toast("App Lock enabled");
+            }
+        }
+
+        if has_pw {
+            let can_remove = !app.sec_current_pw.is_empty();
+            if ui
+                .add_enabled_ui(can_remove, |ui| {
+                    crate::modern::button_danger(ui, &app.theme, "Disable App Lock")
+                })
+                .inner
+                .clicked()
+            {
+                if crate::security::verify_password(
+                    &app.sec_current_pw,
+                    &app.settings.app_lock_salt_b64,
+                    &app.settings.app_lock_hash_b64,
+                )
+                .is_none()
+                {
+                    app.sec_status = Some(("Current password is incorrect.".into(), true));
+                } else {
+                    app.settings.app_lock_salt_b64.clear();
+                    app.settings.app_lock_hash_b64.clear();
+                    app.settings.app_locked_persisted = false;
+                    app.settings.save();
+
+                    app.unlocked_daemon_key = None;
+                    crate::security::clear_runtime_daemon_key();
+                    if let Some(ref daemon) = app.daemon {
+                        let _ = daemon.set_auth_key(None);
+                    }
+
+                    app.sec_current_pw.clear();
+                    app.sec_new_pw.clear();
+                    app.sec_confirm_pw.clear();
+                    app.sec_show_pw = false;
+                    app.sec_status = Some(("App Lock disabled.".into(), false));
+                    app.set_toast("App Lock disabled");
+                }
+            }
+        }
+    });
+
+    if let Some((ref msg, is_err)) = app.sec_status {
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new(msg).small().color(if is_err {
+                app.theme.danger_color()
+            } else {
+                app.theme.success_color()
+            }),
+        );
+    }
+
+    ui.add_space(12.0);
+    ui.separator();
+    ui.add_space(10.0);
+
+    // ---- Launch Lock Mode ----
+    ui.label(
+        egui::RichText::new("Startup Lock Behavior")
+            .strong()
+            .color(app.theme.text_primary_color()),
+    );
+    ui.add_space(4.0);
+
+    if ui
+        .radio_value(
+            &mut app.settings.app_lock_mode,
+            AppLockMode::EveryOpen,
+            "Ask every time AZTerm opens (Most secure — daemon key stays strictly in RAM)",
+        )
+        .changed()
+    {
+        crate::security::clear_runtime_daemon_key();
+        *changed = true;
+    }
+
+    if ui
+        .radio_value(
+            &mut app.settings.app_lock_mode,
+            AppLockMode::RebootOnly,
+            "Only on fresh startup / reboot (Keeps an unlock token in RAM tmpfs until reboot or Lock Now)",
+        )
+        .changed()
+    {
+        if let Some(ref dk) = app.unlocked_daemon_key {
+            crate::security::write_runtime_daemon_key(dk);
+        }
+        *changed = true;
+    }
+
+    ui.add_space(12.0);
+    ui.separator();
+    ui.add_space(10.0);
+
+    // ---- Inactivity Timeout Slider (0 = Off, 10m .. 8h) ----
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.label(
+                egui::RichText::new("Inactivity Auto-Lock Timeout")
+                    .strong()
+                    .color(app.theme.text_primary_color()),
+            );
+            ui.label(
+                egui::RichText::new(
+                    "Automatically locks AZTerm after inactivity (0 = Off, or 10 minutes up to 8 hours).",
+                )
+                .small()
+                .color(app.theme.text_muted_color()),
+            );
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(
+                egui::RichText::new(format_timeout_label(app.settings.app_lock_timeout_minutes))
+                    .strong()
+                    .color(app.theme.accent_color()),
+            );
+            let mut slider_val = app.settings.app_lock_timeout_minutes;
+            let resp = ui.add(
+                egui::Slider::new(&mut slider_val, 0..=480)
+                    .step_by(10.0)
+                    .show_value(false),
+            );
+            if resp.changed() {
+                app.settings.app_lock_timeout_minutes = (slider_val / 10) * 10;
+                app.last_activity = std::time::Instant::now();
+                *changed = true;
+            }
+        });
+    });
+
+    ui.add_space(10.0);
+    ui.separator();
+    ui.add_space(8.0);
+
+    *changed |= setting_row_toggle(
+        ui,
+        "Close Cached SSH Multiplex Sockets on Lock",
+        "Closes idle ControlMaster sockets in ~/.config/azterm/sockets/ when AZTerm locks so cached SSH connections cannot be reused outside AZTerm.",
+        &mut app.settings.lock_clear_control_sockets,
+        &app.theme,
+    );
 }

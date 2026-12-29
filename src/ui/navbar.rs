@@ -717,6 +717,21 @@ pub fn render_status_bar(app: &mut AppState, ctx: &egui::Context) {
                     });
                 }
 
+                if app.settings.has_app_password() {
+                    ui.add_space(4.0);
+                    if Button3D::new("Lock Now")
+                        .compact()
+                        .ghost()
+                        .icon(ModernIcon::Key)
+                        .text_color(app.theme.text_muted_color())
+                        .show(ui, &app.theme)
+                        .on_hover_text("Lock AZTerm now (Ctrl+Shift+L)")
+                        .clicked()
+                    {
+                        app.lock_app(crate::LockReason::Manual);
+                    }
+                }
+
                 if app.settings.check_updates {
                     if let Some(ref update_tag) = app.available_update {
                         ui.separator();
