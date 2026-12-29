@@ -330,7 +330,7 @@ Outputs generated:
 * `dist/azterm-linux-x86_64.tar.gz` (Arch Linux native package)
 * `dist/azterm_0.1.0_amd64.deb` (Debian / Ubuntu package)
 * `dist/azterm-linux-x86_64.tar.gz` (Generic Linux archive)
-* `dist/azterm-windows-x86_64.zip` (Windows 64-bit executable archive)
+
 
 ---
 
